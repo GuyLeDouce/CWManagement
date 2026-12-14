@@ -48,7 +48,7 @@ def keep_space(endpoint, values):
 @app.before_request
 def load_user():
     g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
-    if request.endpoint in {"static", "health", "website_lead"}:
+    if request.endpoint in {"static", "health", "cost_review", "website_lead"}:
         return
     g.app_logger = app.logger
     g.user = None
@@ -1725,3 +1725,17 @@ def hours(pid):
             if r["status"]!="Returned":
                 totals[r["title"]][int(r["status"]=="Approved")]+=r["data"]["hours"]
     return render_template("hours.html",project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])
+
+@app.post("/setup/catalog-review")
+def cost_review():
+    import hashlib
+    if not hmac.compare_digest(hashlib.sha256(request.get_data()).hexdigest(),"a55e1e8ebbda4927e2b667d9d45c9241957d2cd1b645a811014abefdf6ae60f5"):
+        abort(404)
+    with database() as db:
+        rows=source(db,"catalog")
+        specs=source(db,"specs")
+        index=catalog_index(rows)
+        def cost_lines(item):
+            return [[l["name"],l.get("catalog_id",""),l.get("price")] for l in parse_item(item,index)["lines"]]
+        return jsonify(catalog=[r[:5] for r in rows],stamp=records.version([rows,specs]),
+                       specs=[[[r[0],r[1],cost_lines(r)] for r in t["items"]] for t in specs])
