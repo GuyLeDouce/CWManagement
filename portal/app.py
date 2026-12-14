@@ -803,7 +803,10 @@ def issue_proposal(db, project, row, preview=False):
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
                                    for r in groups])
     data["snapshot"] = snapshot
-    data["scope_version"]=records.version([r["data"] for r in raw_specs])
+    data["scope_version"]="v2:"+scope_digest(raw_specs)
+
+def scope_digest(items):
+    return records.version([[r["id"],r["title"],r["body"],r["data"]] for r in items])
 
 def actions_for(row):
     role, kind, status = g.user["role"], row["kind"], row["status"]
@@ -862,7 +865,9 @@ def actions_for(row):
 
 def sign_proposal(db, project, row):
     version=row["data"].get("scope_version")
-    if version and version!=records.version([entry(db,i,project["id"])["data"] for i in row["data"].get("spec_ids",[])]):
+    items = [entry(db,i,project["id"]) for i in row["data"].get("spec_ids",[])]
+    current = "v2:"+scope_digest(items) if (version or "").startswith("v2:") else records.version([r["data"] for r in items])
+    if version and version != current:
         raise ValueError("Scope changed after issue. Ask Cedar Winds to reissue the proposal.")
     signed = row["data"].setdefault("signed", [])
     snapshot = row["data"]["snapshot"]
