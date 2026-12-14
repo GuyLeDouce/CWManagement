@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb">{{ project.name }} / Build</div><h1>OFC readiness</h1></div><div class="buttons"><a class="btn secondary" href="{{ url_for('worksheet',pid=project.id) }}">Estimate worksheet</a><a class="btn secondary" href="{{ url_for('module',pid=project.id,kind='bid') }}">Bid comparison</a><a class="btn" href="#assemble">Prepare OFC ↓</a></div></div>
+<section class="card rollup"><div class="cw-grid">{% for label,value in [('Estimate groups',groups|length),('Scope items',specs|length),('Before tax',money(summary.subtotal)),('HST',money(summary.tax)),('All groups incl. tax',money(summary.total))] %}<div>{{ label }}<h2>{{ value }}</h2></div>{% endfor %}</div>
+{% if summary.warning %}<p class="notice">{{ summary.warning }}</p>{% endif %}
+{% if not clients %}<p class="notice">Add a client before issuing. You can prepare and preview a draft now.</p>{% endif %}
+{% if not groups %}<a href="{{ url_for('module',pid=project.id,kind='estimate') }}">Start with an estimate template →</a>{% endif %}
+{% for title,items in issues.items() %}<details class="section-details"><summary>{{ title }} · {{ items|length }}</summary>{% for r,text in items %}<a class="list-row linked" href="{{ url_for('worksheet',pid=project.id,_anchor='group-'+r.id) if r.kind=='estimate' else url_for('detail',pid=project.id,identifier=r.id) }}">{{ text }}</a>{% endfor %}</details>{% else %}{% if groups %}<p>No outstanding quantity, price, scope description or bid flags.</p>{% endif %}{% endfor %}
+</section>
+{% if drafts %}<section class="card rollup"><h2>Continue a draft</h2>{% for d in drafts %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=d.id) }}">{{ d.title }} <span>{{ d.updated[:10] }} →</span></a>{% endfor %}</section>{% endif %}
+{% if groups %}
+<section class="card rollup" id="assemble"><h2>Prepare a client draft</h2>
+{% if templates %}<form method="get" class="template-load"><label>Start with a company outline<select name="template"><option value="">Standard OFC</option>{% for t in templates %}<option value="{{ t.id }}" {{ 'selected' if template==t }}>{{ t.title }}</option>{% endfor %}</select></label><button class="btn secondary">Load outline</button></form>{% endif %}
+<form method="post" class="stack" id="ofc-compose" data-tax="{{ rate }}">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+<label>Proposal title<input name="title" required maxlength="180" value="{{ project.name }} · Construction OFC"></label>
+<div class="pair"><label>Response due<input type="date" name="due"></label><label>Required signatures<input name="signatures" type="number" min="1" max="20" value="1"></label></div>
+<label>Welcome letter<textarea rows="4" name="body">Thank you for working with us on the design of {{ project.name }}. The following pages describe the work, forecasted costs and decisions ahead. Please review the scope and allowances with us before acknowledging this version.</textarea></label>
+<label>Project overview<textarea name="vision" rows="3" placeholder="Design intent, site conditions and construction assumptions"></textarea></label>
+{% for key,label,text in [('sections','Service outline',template.data.categories if template else ''),('conditions','Conditions, warranties and exclusions',template.body if template else ''),('homework','Client actions and requested documents',template.data.tasks if template else '')] %}<label>{{ label }}<textarea name="{{ key }}" rows="3">{{ text }}</textarea></label>{% endfor %}
+<h2>Choose scope and costs</h2>
+<p>Only checked groups contribute to the price. Checked specs include their client notes and options. Internal drafts are unchecked until you review them. Unchecking removes an item from this proposal only.</p>
+<div class="buttons"><button type="button" class="btn secondary" data-scope-toggle="yes">Include all</button><button type="button" class="btn secondary" data-scope-toggle="no">Clear all</button></div>
+{% for category,items in buckets %}<details class="section-details"><summary>{{ category }} · {{ items|length }}</summary><button type="button" class="btn secondary" data-scope-toggle="group">Toggle category</button>
+{% for r in items %}<label class="checkbox"><input type="checkbox" value="{{ r.id }}" name="include" data-sell="{{ r.data.sell if r.kind=='estimate' else 0 }}" data-allowance="{{ allowance(r.data) if r.kind=='spec' else 0 }}" {{ 'checked' if r.kind=='estimate' or r.audience in ['client','shared'] }}>{{ 'Cost' if r.kind=='estimate' else 'Scope' }} · {{ r.title }} · {{ money(r.data.sell) if r.kind=='estimate' else r.data.type }}{% if r.kind=='spec' and r.audience not in ['client','shared'] %} · Internal draft{% endif %}</label>{% endfor %}</details>{% endfor %}
+<div class="card-head"><strong data-ofc-total aria-live="polite"></strong><button class="btn">Create draft for review</button></div>
+</form></section>{% endif %}
+{% endblock %}

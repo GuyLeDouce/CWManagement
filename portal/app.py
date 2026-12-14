@@ -68,6 +68,8 @@ def load_user():
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
     if not g.user and not (request.blueprint == "auth" or request.endpoint=="help_page"):
+        if request.endpoint=="detail" and request.method=="GET":
+            session["record_after_login"]={key:request.view_args[key] for key in ("pid","identifier")}
         return redirect(url_for("auth.login"))
 
 @app.after_request
@@ -143,7 +145,7 @@ def select_rows(db, kind, project, values):
     result = {row["id"]: row for row in entries(db, project, reference)}
     if any(value not in result for value in values):
         raise ValueError("Select records from this project.")
-    return values
+    return list(dict.fromkeys(values))
 
 def read_list(key, mode):
     raw = request.form.getlist(key)
@@ -212,6 +214,8 @@ def read_fields(db, kind, project, old=None):
             if mode == "date":
                 validated_date(value)
         elif mode == "select":
+            if key=="treatment" and not value:
+                value="Automatic"
             if value not in options:
                 raise ValueError(f"Choose {label.lower()}.")
         elif mode in {"spec", "bid", "po", "estimate_multi", "spec_multi", "schedule_multi", "plan_multi"}:
@@ -595,6 +599,9 @@ def form_record(pid, kind=None, identifier=None):
                         if line["name"]==old["name"] and line["quantity"]==old["quantity"]:
                             line.update(formula=old.get("formula",""),note=old.get("note",""))
                 audience, partner = set_record_visibility(db, pid, kind)
+                if kind=="bid" and row and row["data"].get("pricing_lines"):
+                    for field in ("estimate_ids","target","category"):
+                        payload[field]=row["data"][field]
                 if kind=="bid" and not row:
                     payload["package"]=uid()
                     if payload.get("estimate_ids"):
@@ -724,7 +731,17 @@ def detail(pid, identifier):
         if row["kind"] == "schedule":
             predecessors = [prior for prior in (entry(db, item, pid) for item in row["data"].get("predecessors", []))
                             if visible(prior, g.user)]
-    return render_template("detail.html", project=project, row=row, children=children, related=related,
+        preview_error=""
+        preview_info=None
+        if row["kind"]=="proposal" and row["status"]=="Draft" and row["data"].get("type")==ofc.OFC and g.user["role"] in MANAGEMENT:
+            import copy
+            draft=copy.deepcopy(row)
+            try:
+                issue_proposal(db,project,draft,preview=True)
+                preview_info=draft["data"]["snapshot"]
+            except ValueError as error:
+                preview_error=str(error)
+    return render_template("detail.html",preview_info=preview_info,preview_error=preview_error, project=project, row=row, children=children, related=related,
                            author=actor["name"] if actor else "Website", assigned=assigned,
                            actions=actions_for(row), can_edit=g.user["role"] in MANAGEMENT and can_edit_record(row),
                            may_comment=row["kind"] in {"spec", "plan", "schedule", "message", "bid", "po", "warranty"},
@@ -769,7 +786,8 @@ def issue_proposal(db, project, row, preview=False):
         item_data = item["data"]
         specs.append({"title": item["title"], "body": item["body"], "category": item_data.get("category"),
                       "room": item_data.get("room"), "type": item_data.get("type"), "due": item_data.get("due"),
-                      "notes": item_data.get("client_notes"), "allowance": item_data.get("allowance", 0),
+                      "notes": item_data.get("client_notes"), "allowance": ofc.allowance(item_data) if is_ofc else item_data.get("allowance",0),
+                      "treatment": item_data.get("treatment") if item_data.get("treatment")!="Automatic" else None,
                       "options": [{key: option.get(key) for key in ("name", "price", "description")}
                                   for option in item_data.get("options", [])]})
     drawings = []
@@ -784,6 +802,8 @@ def issue_proposal(db, project, row, preview=False):
     if data["type"] == "Final Design Sign-off" and not drawings:
         raise ValueError("Choose the published design drawings to send for final sign-off.")
     groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])]
+    if any(r["kind"]!="estimate" for r in groups) or any(r["kind"]!="spec" for r in raw_specs):
+        raise ValueError("Check the proposal references.")
     if any(record_account(r) != g.space for r in groups + raw_specs):
         raise ValueError("Choose scope and costs from this workspace.")
     if not preview and any(r["data"].get("linked_estimate") and r["data"]["linked_estimate"] not in data.get("estimate_ids",[]) for r in raw_specs) and is_ofc:
@@ -800,18 +820,33 @@ def issue_proposal(db, project, row, preview=False):
     total = subtotal + tax
     draws = [{"label": item[0], "amount": amount} for item, amount in zip(
         MILESTONES, milestone_amounts(total, project["closeout"]))] if is_ofc else []
+    if not preview and is_ofc and any(s["allowance"]<0 for s in specs):
+        raise ValueError("Check negative allowances before issuing.")
     if is_ofc and sum(item["allowance"] for item in specs) > subtotal:
         raise ValueError("The allowances included in scope exceed the OFC subtotal.")
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
     for field in ("vision","sections","homework","conditions"):
         snapshot[field]=(snapshot.get(field) or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
-    if not preview and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
+    if not preview and not is_ofc and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
         raise ValueError("Replace unresolved template placeholders before issuing.")
     snapshot.update(preview=preview,project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
                     specs=specs, subtotal=subtotal, tax=tax, total=total, tax_rate=data["tax"],
                     closeout=project["closeout"], draws=draws, drawings=drawings,
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
                                    for r in groups])
+    if is_ofc:
+        names=", ".join(m["name"] for m in people(db,project["id"]) if m["role"]=="client")
+        snapshot.update(categories=ofc.summary(groups,data["tax"],project["closeout"])["categories"],
+                        recipient=names,presenter=g.user["name"])
+        for field in ("vision","sections","homework","conditions","body"):
+            snapshot[field]=(snapshot[field] or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"]).replace("{{ClientName}}",names)
+            if not preview and re.search(r"\{\{[^{}]+\}\}",snapshot[field]):
+                raise ValueError("Resolve all proposal placeholders before issuing.")
+        if not preview and any(line.get("price") is None and Decimal(line.get("quantity") or 0)
+                              for r in groups+raw_specs for line in r["data"].get("lines",[])):
+            raise ValueError("Complete missing unit prices before issuing.")
+    if not preview and is_ofc and data.get("due") and data["due"]<now()[:10]:
+        raise ValueError("The response deadline has passed. Edit the proposal before issue.")
     data["snapshot"] = snapshot
     data["scope_version"]="v2:"+scope_digest(raw_specs)
 
@@ -846,6 +881,8 @@ def actions_for(row):
         if kind == "plan" and status == "Published":
             actions["supersede"] = "Supersede revision"
         if kind == "bid" and status == "Issued":
+            if data.get("pricing_lines") and role in FINANCE and not data.get("applied_at"):
+                actions["quote"]="Record received quote"
             if data.get("quotes"):
                 actions["award"] = "Award latest quote and draft PO"
         if kind=="spec" and status=="Selected" and data.get("needs_approval") and choices_price(data) is not None and not data.get("approved_change"):
@@ -867,7 +904,7 @@ def actions_for(row):
     if kind == "todo" and status == "Open" and g.user["id"] in {row["author"], row["partner"]}:
         actions["complete"] = "Mark complete"
     if role in PARTNERS and row["partner"] == g.user["id"]:
-        if kind == "bid" and status == "Issued":
+        if kind == "bid" and status == "Issued" and not data.get("applied_at"):
             actions["quote"] = "Submit quote"
         if kind == "po" and status == "Issued":
             actions["acknowledge"] = "Acknowledge order"
@@ -938,6 +975,10 @@ def act_record(db, project, row, action):
             verify_delta(db,pid,row)
         if row["kind"] == "proposal":
             issue_proposal(db, project, row)
+            if data.get("assembled") and read_text("review_stamp")!=ofc_stamp(data["snapshot"]):
+                raise ValueError("The proposal changed. Review the current figures and preview again.")
+            if data.get("type")==ofc.OFC:
+                proposal_pdf(row,project)
         return "Issued"
     if action == "publish":
         if row["kind"] == "schedule":
@@ -1002,10 +1043,22 @@ def act_record(db, project, row, action):
         data["progress"] = 100
         data["completed_at"] = now()
     if action == "quote":
-        amount = integer_money(read_text("quote_amount"))
+        if data.get("applied_at"):
+            raise ValueError("Pricing already applied. Create a new request to revise the quote.")
+        rates=[]
+        if data.get("pricing_lines"):
+            values=request.form.getlist("unit_rate")
+            if len(values)!=len(data["pricing_lines"]) or not all(v.strip() for v in values):
+                raise ValueError("Enter each unit rate before submitting.")
+            rates=[integer_money(v) for v in values]
+            if min(rates)<0:
+                raise ValueError("Unit rates must be nonnegative.")
+            amount=sum(quote_total(l["quantity"],rate) for l,rate in zip(data["pricing_lines"],rates))
+        else:
+            amount = integer_money(read_text("quote_amount"))
         if amount <= 0:
             raise ValueError("Enter a positive quote amount.")
-        data.setdefault("quotes", []).append({"amount": amount, "notes": read_text("quote_notes"),
+        data.setdefault("quotes", []).append({"amount": amount, "rates":rates, "notes": read_text("quote_notes"),
                                               "from": g.user["name"], "at": now()})
         return "Issued"
     return {"void": "Voided", "complete": "Complete", "post": "Posted", "supersede": "Superseded",
@@ -1725,3 +1778,190 @@ def hours(pid):
             if r["status"]!="Returned":
                 totals[r["title"]][int(r["status"]=="Approved")]+=r["data"]["hours"]
     return render_template("hours.html",project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])
+
+from . import ofc
+
+@app.route("/p/<pid>/ofc",methods=["GET","POST"])
+def ofc_workspace(pid):
+    require_role(FINANCE)
+    if g.space!="build":
+        abort(404)
+    writing=request.method=="POST"
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:
+            db.lock(pid)
+        members=people(db,pid)
+        clients=[m for m in members if m["role"]=="client"]
+        info=ofc.review(db,project,clients)
+        tax=(source(db,f"sheet.{pid}.build") or {}).get("tax",1300)
+        templates=[t for t in entries(db,kind="template") if t["data"].get("template_type")=="Construction OFC"]
+        template=next((t for t in templates if t["id"]==request.args.get("template")),None)
+        version=records.version([info["groups"],info["specs"],tax,project["closeout"],clients])
+        if writing:
+            try:
+                if version!=read_text("version"):
+                    raise ValueError("The project changed. Review the updated figures before continuing.")
+                selected=set(request.form.getlist("include"))
+                groups=[r for r in info["groups"] if r["id"] in selected]
+                specs=[r for _,rs in info["buckets"] for r in rs if r["kind"]=="spec" and r["id"] in selected]
+                if not groups:
+                    raise ValueError("Include at least one estimate group.")
+                if any(s["data"].get("linked_estimate") and s["data"]["linked_estimate"] not in selected for s in specs):
+                    raise ValueError("Include the cost group for every linked specification.")
+                count=int(read_text("signatures") or 1)
+                if not 1<=count<=20:
+                    raise ValueError("Choose between 1 and 20 required signatures.")
+                payload=dict(type=ofc.OFC,tax=tax,signatures=count,due=validated_date(read_text("due")),
+                    estimate_ids=[r["id"] for r in groups],spec_ids=[s["id"] for s in specs],drawing_ids=[],
+                    vision=read_text("vision"),sections=read_text("sections"),homework=read_text("homework"),
+                    conditions=read_text("conditions"),fee=0,assembled=True)
+                identifier=insert(db,pid,"proposal",read_title(),g.user["id"],audience="client",body=read_text("body"),data=payload)
+                return redirect(url_for("detail",pid=pid,identifier=identifier))
+            except ValueError as error:
+                flash(str(error),"error")
+                return redirect(url_for("ofc_workspace",pid=pid))
+        return render_template("ofc.html",kind="estimate",project=project,version=version,templates=templates,
+            template=template,rate=tax,summary=ofc.summary(info["groups"],tax,project["closeout"]),
+            allowance=ofc.allowance,**info)
+
+
+def ofc_stamp(snapshot):
+    return records.version({k:v for k,v in snapshot.items() if k not in {"issued","preview"}})
+
+app.jinja_env.globals["ofc_stamp"]=ofc_stamp
+
+@app.route("/p/<pid>/pricing",methods=["GET","POST"])
+def pricing_pack(pid):
+    require_role(FINANCE)
+    if g.space!="build":
+        abort(404)
+    writing=request.method=="POST"
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:
+            db.lock(pid)
+        groups=entries(db,pid,"estimate")
+        groups.sort(key=lambda r:(natural(r["data"].get("category","")),natural(r["title"])))
+        partners=[m for m in people(db,pid) if m["role"] in PARTNERS]
+        version=records.version(groups)
+        if writing:
+            try:
+                if version!=read_text("version"):
+                    raise ValueError("The estimate changed. Review your quantities again.")
+                recipients=set(request.form.getlist("partner"))
+                if not recipients or not recipients<={m["id"] for m in partners}:
+                    raise ValueError("Choose project trade partners or suppliers.")
+                chosen=set(request.form.getlist("line"))
+                lines=[]
+                for r in groups:
+                    for n,line in enumerate(r["data"]["lines"]):
+                        if r["id"]+"/"+str(n) in chosen:
+                            if Decimal(line["quantity"] or 0)<=0:
+                                raise ValueError("Enter positive quantities before requesting itemized pricing.")
+                            lines.append(dict(group=r["id"],index=n,stamp=records.version(line),
+                                name=line["name"],unit=line.get("unit",""),quantity=line["quantity"],total=line["total"]))
+                if not lines or len(lines)!=len(chosen):
+                    raise ValueError("Choose estimate lines.")
+                ids=list(dict.fromkeys(l["group"] for l in lines))
+                categories={r["data"].get("category","") for r in groups if r["id"] in ids}
+                data=dict(package=uid(),pricing_lines=lines,estimate_ids=ids,due=validated_date(read_text("due")),
+                          target=sum(l["total"] for l in lines),category=categories.pop() if len(categories)==1 else "Multiple categories")
+                title=read_title()
+                for recipient in recipients:
+                    insert(db,pid,"bid",title,g.user["id"],partner=recipient,audience="assigned",body=read_text("body"),data=data)
+                flash(f"Created {len(recipients)} private bid drafts. Review and issue each request.","success")
+                return redirect(url_for("module",pid=pid,kind="bid"))
+            except ValueError as error:
+                flash(str(error),"error")
+        return render_template("pricing_pack.html",kind="bid",groups=groups,partners=partners,version=version,project=project)
+
+def quote_effect(db,pid,row):
+    from copy import deepcopy
+    data=row["data"]
+    if row["kind"]!="bid" or row["status"] not in {"Issued","Awarded"} or not data.get("pricing_lines") or not data.get("quotes"):
+        abort(404)
+    if data.get("applied_at"):
+        raise ValueError("Pricing has already been applied.")
+    if any(r["status"] in {"Issued","Acknowledged"} for r in entries(db,pid,"proposal")):
+        raise ValueError("This OFC is issued or acknowledged. Review a Client Request before changing pricing.")
+    quote=data["quotes"][-1]
+    if not quote.get("rates"):
+        raise ValueError("Itemized unit rates are required.")
+    groups={r["id"]:r for r in entries(db,pid,"estimate") if r["id"] in data["estimate_ids"]}
+    revised=deepcopy(groups)
+    for ref,rate in zip(data["pricing_lines"],quote["rates"],strict=True):
+        group=revised.get(ref["group"])
+        if not group or group["status"]!="Draft" or ref["index"]>=len(group["data"]["lines"]):
+            raise ValueError("The original estimate group is no longer available.")
+        line=group["data"]["lines"][ref["index"]]
+        if records.version(line)!=ref["stamp"]:
+            raise ValueError("A quoted line changed. Confirm scope and request updated pricing.")
+        line.update(price=rate,total=quote_total(line["quantity"],rate),quote_id=row["id"],quoted_at=quote["at"])
+    for r in revised.values():
+        calculate(r["data"])
+    return groups,revised,records.version([row,groups])
+
+def quote_total(quantity,rate):
+    return int((Decimal(quantity)*rate).quantize(Decimal(1),rounding="ROUND_HALF_UP"))
+
+@app.route("/p/<pid>/r/<identifier>/pricing",methods=["GET","POST"])
+def apply_pricing(pid,identifier):
+    require_role(FINANCE)
+    if g.space!="build":
+        abort(404)
+    writing=request.method=="POST"
+    try:
+        with database(write=writing) as db:
+            project=project_access(db,pid)
+            if writing:
+                db.lock(pid)
+            row=allowed_entry(db,pid,identifier)
+            before,after,version=quote_effect(db,pid,row)
+            if not writing:
+                return render_template("pricing_pack.html",kind="bid",row=row,before=before,after=after,version=version,project=project)
+            if version!=read_text("version"):
+                raise ValueError("Estimate or quote changed. Preview again.")
+            for group in after.values():
+                update(db,group)
+            sync_scope(db,pid,list(after.values()))
+            row["data"].update(applied_at=now(),applied_by=g.user["id"],prior_costs={k:r["data"]["cost"] for k,r in before.items()})
+            update(db,row)
+        flash("Updated estimate and linked draft specifications. No purchase order was issued.","success")
+    except ValueError as error:
+        flash(str(error),"error")
+    return redirect(url_for("detail",pid=pid,identifier=identifier))
+
+@app.post("/p/<pid>/r/<identifier>/notify")
+def notify_record(pid,identifier):
+    from .auth import smtp_ready,smtp_connection
+    from email.message import EmailMessage
+    import smtplib
+    require_role(MANAGEMENT)
+    with database() as db:
+        project=project_access(db,pid)
+        row=allowed_entry(db,pid,identifier)
+        if row["kind"] not in {"proposal","bid"} or row["status"]!="Issued":
+            abort(403)
+        recipients=[m for m in people(db,pid) if visible(row,m) and
+                    (m["role"]=="client" if row["kind"]=="proposal" else m["role"] in PARTNERS and m["id"]==row["partner"])]
+        addresses=[db.one("SELECT email FROM users WHERE id=?",(m["id"],))["email"] for m in recipients]
+    base=os.getenv("PORTAL_PUBLIC_URL") or os.getenv("APP_URL") or "https://cwmanagement-production.up.railway.app"
+    target=url_for("detail",pid=pid,identifier=identifier)
+    sent=0
+    if smtp_ready() and addresses:
+        try:
+            with smtp_connection() as server:
+                for address in addresses:
+                    msg=EmailMessage()
+                    msg["From"]=os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER")
+                    msg["To"]=address
+                    msg["Subject"]="Cedar Winds | "+("Proposal for review" if row["kind"]=="proposal" else "Request for pricing")
+                    msg.set_content(f"Please sign in to review {row['title']} for {project['name']}.\n\n{base.rstrip('/')}{target}\n\nCedar Winds Design-Build")
+                    server.send_message(msg)
+                    sent+=1
+        except (smtplib.SMTPException,OSError,ValueError):
+            pass
+    flash(f"Email accepted for {sent} of {len(addresses)} recipients." if sent else "No email sent. Check assigned accounts and mail settings.",
+          "success" if sent and sent==len(addresses) else "error")
+    return redirect(target)

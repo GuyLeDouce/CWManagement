@@ -10,6 +10,9 @@ from .domain import money
 
 def proposal_pdf(row, project):
     snapshot = row["data"]["snapshot"]
+    if "categories" in snapshot:
+        from .ofc_pdf import render
+        return render(row)
     output = BytesIO()
     styles = getSampleStyleSheet()
     navy = colors.HexColor("#102b43")

@@ -106,6 +106,7 @@ FIELDS = {
     "spec": [CATEGORY, ROOM, field("type", "Item type", "select", "Specification", "Selection", "Actual cost allowance"),
              DUE, field("client_notes", "Client notes", "textarea"),
              field("trade_notes", "Trade partner notes", "textarea"),
+             field("treatment","OFC pricing treatment","select","Automatic","Fixed price","Allowance","Actual cost"),
              field("allowance", "Original allowance / client price", "money"),
              field("lines", "Underlying cost lines", "lines"),
              field("options", "Selection options", "options")],

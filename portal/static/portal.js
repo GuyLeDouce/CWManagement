@@ -283,3 +283,23 @@ document.querySelectorAll('.row-more').forEach(button=>{
     } catch { window.prompt('Copy this link',link); }
   });
 });
+
+const compose=document.querySelector('#ofc-compose');
+if(compose){
+  const updateTotal=()=>{
+    let sell=0,allowances=0;
+    for(const box of compose.querySelectorAll('[name=include]:checked')){
+      sell+=Number(box.dataset.sell); allowances+=Number(box.dataset.allowance);
+    }
+    const cad=v=>(v/100).toLocaleString('en-CA',{style:'currency',currency:'CAD'});
+    compose.querySelector('[data-ofc-total]').textContent=cad(sell+Math.round(sell*Number(compose.dataset.tax)/10000))+' incl. tax · '+cad(allowances)+' allowances before tax';
+  };
+  compose.addEventListener('change',updateTotal);
+  compose.querySelectorAll('[data-scope-toggle]').forEach(button=>button.addEventListener('click',()=>{
+    const area=button.closest('details')||compose;
+    const checked=button.dataset.scopeToggle==='group'?!!area.querySelector('[name=include]:not(:checked)'):button.dataset.scopeToggle==='yes';
+    area.querySelectorAll('[name=include]').forEach(box=>box.checked=checked);
+    updateTotal();
+  }));
+  updateTotal();
+}

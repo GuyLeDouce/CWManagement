@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb">{{ project.name }} / Build</div><h1>{{ 'Review quote impact' if row else 'Request itemized pricing' }}</h1></div><a class="btn secondary" href="{{ url_for('module',pid=project.id,kind='bid') }}">All bids</a></div>
+<form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+{% if row %}
+<section class="card"><h2>{{ row.title }}</h2><p>Quoted cost before tax · {{ money(row.data.quotes[-1].amount) }}</p>
+<div class="table-scroll"><table><thead><tr><th>Group</th><th>Old cost</th><th>New cost</th><th>Old client price</th><th>New client price</th></tr></thead>
+{% for id,r in after.items() %}<tr><td>{{ r.title }}</td><td>{{ money(before[id].data.cost) }}</td><td>{{ money(r.data.cost) }}</td><td>{{ money(before[id].data.sell) }}</td><td>{{ money(r.data.sell) }}</td></tr>{% endfor %}</table></div>
+<p>Applies the latest quote to these estimate lines and their linked draft specifications. Published scope, selection alternatives and master prices stay unchanged.</p><button class="btn">Apply quoted rates</button></section>
+{% else %}
+<section class="card stack"><div class="pair"><label>Package name<input name="title" required></label><label>Pricing due<input name="due" type="date"></label></div><label>Instructions for recipients<textarea name="body" rows="3"></textarea></label>
+<h3>Private recipients</h3><div class="cw-grid">{% for m in partners %}<label class="checkbox"><input type="checkbox" name="partner" value="{{ m.id }}">{{ m.name }}</label>{% else %}<p>Assign a trade partner or supplier to this project first.</p>{% endfor %}</div></section>
+<section class="card"><h2>Estimate lines</h2><p>Recipients see descriptions, units and quantities. Your costs and other recipients stay private.</p>
+<input type="search" data-find=".pack-line" placeholder="Filter by code, material or trade">
+{% for r in groups %}<h3>{{ r.data.category }} · {{ r.title }}</h3>
+{% for line in r.data.lines %}<div class="pack-line"><label class="checkbox"><input type="checkbox" name="line" value="{{ r.id }}/{{ loop.index0 }}">{{ line.name }} · {{ line.quantity or 'Qty missing' }} {{ line.unit }} · {{ money(line.total) }}</label></div>{% endfor %}{% endfor %}</section>
+<button class="btn">Create separate bid drafts</button>{% endif %}</form>
+{% endblock %}

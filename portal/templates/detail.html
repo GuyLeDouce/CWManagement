@@ -21,6 +21,13 @@
 {% if row.kind == 'proposal' %}
 {% set snap = row.data.get('snapshot') %}
 <div class="label-pair"><span>Proposal type</span><strong>{{ row.data.type }}</strong></div>
+{% if preview_error %}<p class="notice">{{ preview_error }}</p>{% endif %}
+{% if preview_info %}<h3>Draft pricing · {{ preview_info.specs|length }} scope items</h3>
+{% for category,total in preview_info.categories %}<div class="label-pair"><span>{{ category }}</span><strong>{{ money(total) }}</strong></div>{% endfor %}
+<div class="label-pair"><span>Included allowances</span><strong>{{ money(preview_info.specs|sum(attribute='allowance')) }}</strong></div>
+<div class="label-pair"><span>HST</span><strong>{{ money(preview_info.tax) }}</strong></div>
+<div class="label-pair"><span>Including tax</span><strong>{{ money(preview_info.total) }}</strong></div>
+<p>Prepared for {{ preview_info.recipient or 'clients still to be assigned' }}. Review the PDF before issuing.</p>{% endif %}
 {% if snap %}
 {% for key,label in [('vision','Project brief'),('sections','Scope and service outline'),('homework','Client actions and documentation'),('conditions','Conditions and exclusions')] if snap.get(key) %}<h3>{{ label }}</h3><div class="prose">{{ snap[key] }}</div>{% endfor %}
 {% if snap.get('drawings') %}<h3>Drawing references</h3>{% for drawing in snap.drawings %}<a class="list-row linked" href="{{ url_for('proposal_drawing',pid=project.id,identifier=row.id,drawing_id=drawing.id) }}"><span>{{ drawing.sheet }} {{ drawing.title }}</span><strong>{{ drawing.revision }}</strong></a>{% endfor %}{% endif %}
@@ -43,6 +50,11 @@
 {% if row.kind == 'schedule' %}{% for key,label in [('start','Start'),('finish','Finish'),('completed_at','Completed')] if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span><strong>{{ row.data[key][:10] }}</strong></div>{% endfor %}{% endif %}
 {% if row.kind == 'log' %}{% if row.data.get('weather') %}<div class="label-pair"><span>Weather</span><strong>{{ row.data.weather }}</strong></div>{% endif %}{% if row.data.get('flag') %}<div class="notice">{{ row.data.flag }}</div>{% endif %}{% endif %}
 {% if row.kind in ['bid','po','bill','plan','inventory','todo','warranty'] %}{% for key,label in [('category','Category'),('room','Room'),('due','Due'),('reference','Reference'),('revision','Revision'),('sheet','Drawing number'),('quantity','Quantity'),('location','Location')] if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span><strong>{{ row.data[key] }}</strong></div>{% endfor %}{% if row.data.get('amount') is not none %}<div class="label-pair"><span>Amount before tax</span><strong>{{ money(row.data.amount) }}</strong></div>{% endif %}{% for quote in row.data.get('quotes',[]) %}<div class="label-pair"><span>{{ quote.from }} · {{ quote.at[:10] }}</span><strong>{{ money(quote.amount) }}</strong></div><p>{{ quote.notes }}</p>{% endfor %}{% endif %}
+{% if row.kind=='bid' and row.data.pricing_lines %}
+<h3>Requested quantities</h3>{% for line in row.data.pricing_lines %}<div class="label-pair"><span>{{ line.name }}</span><strong>{{ line.quantity }} {{ line.unit }}</strong></div>{% endfor %}
+{% for q in row.data.quotes %}<details class="section-details"><summary>{{ q.from }} · {{ money(q.amount) }} before tax · {{ q.at[:10] }}</summary><p>{{ q.notes }}</p>{% for rate in q.rates %}<p>{{ row.data.pricing_lines[loop.index0].name }} · {{ money(rate) }} / unit</p>{% endfor %}</details>{% endfor %}
+{% if row.data.applied_at %}<p>Applied to estimate · {{ row.data.applied_at[:10] }}</p>{% elif row.data.quotes and row.status in ['Issued','Awarded'] and g.user.role in ['owner','operations','pm','finance'] %}<a class="btn" href="{{ url_for('apply_pricing',pid=project.id,identifier=row.id) }}">Review pricing impact</a>{% endif %}{% endif %}
+{% if is_management and row.kind in ['proposal','bid'] and row.status=='Issued' %}<form method="post" action="{{ url_for('notify_record',pid=project.id,identifier=row.id) }}">{{ shield() }}<button class="btn secondary">Email portal link to {{ 'project clients' if row.kind=='proposal' else 'assigned partner' }}</button></form>{% endif %}
 {% if row.kind=='bid' and is_management and row.data.purchase_order %}<a class="btn" href="{{ url_for('detail',pid=project.id,identifier=row.data.purchase_order) }}">Open purchase order</a>{% endif %}
 {% if row.kind=='bill' %}<p>{{ row.data.variance }}</p>{% if row.data.paid_at %}Paid · {{ row.data.paid_at[:10] }} · {{ row.data.paid_by }}{% endif %}{% endif %}
 {% if related %}<h3>Related Client Requests</h3>{% for change in related %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=change.id) }}">{{ change.title }} <span class="status">{{ change.status }}</span></a>{% endfor %}{% endif %}
@@ -55,9 +67,10 @@
 {% if actions or may_comment or (row.kind == 'invoice' and row.status != 'Voided' and g.user.role in ['owner','operations','pm','finance']) %}
 <div class="stack">
 {% if actions %}<section class="card"><h2>Actions</h2>{% for action, caption in actions.items() %}<form class="stack action-form" method="post" action="{{ url_for('record_action',pid=project.id,identifier=row.id) }}">{{ shield() }}<input type="hidden" name="action" value="{{ action }}">
+{% if action=='issue' and row.data.assembled and preview_info %}<input type="hidden" name="review_stamp" value="{{ ofc_stamp(preview_info) }}"><label class="checkbox"><input type="checkbox" required>I reviewed the scope, client notes and pricing for publication.</label>{% endif %}
 {% if action == 'choose' %}<label>Selection option<select name="option">{% for option in row.data.options %}<option value="{{ loop.index0 }}">{{ option.name }}</option>{% endfor %}</select></label>{% endif %}
 {% if action=='post' and row.data.po_id %}<label>Variance explanation if over PO<input name="variance"></label>{% endif %}
-{% if action == 'quote' %}<label>Quote before tax<input name="quote_amount" type="number" step=".01" min=".01" required></label><label>Quote notes<textarea name="quote_notes" rows="3"></textarea></label>{% endif %}
+{% if action == 'quote' %}{% if row.data.pricing_lines %}<p>Unit rates before tax. Include all charges in the rates.</p>{% for line in row.data.pricing_lines %}<label>{{ line.name }} · {{ line.quantity }} {{ line.unit }}<input type="number" min="0" step=".01" name="unit_rate" required></label>{% endfor %}{% else %}<label>Quote before tax<input name="quote_amount" type="number" step=".01" min=".01" required></label>{% endif %}<label>Quote notes<textarea name="quote_notes" rows="3"></textarea></label>{% endif %}
 {% if action == 'sign' %}<label class="checkbox"><input type="checkbox" name="confirm_signature" value="yes" required> I intend to sign this version as {{ g.user.name }}.</label>{% endif %}
 <button class="btn {{ 'secondary' if action in ['void','revision','supersede','discard'] else '' }}">{{ caption }}</button></form>{% endfor %}</section>{% endif %}
 {% if row.kind == 'invoice' and row.status != 'Voided' and g.user.role in ['owner','operations','pm','finance'] %}<section class="card"><h2>QuickBooks reconciliation</h2><form method="post" action="{{ url_for('reconcile',pid=project.id,identifier=row.id) }}" class="stack">{{ shield() }}

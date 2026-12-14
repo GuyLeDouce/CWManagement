@@ -155,10 +155,11 @@ def authenticate():
             ok = consume_rate(db, "login-email:" + email, 12, 900)
         user = db.one("SELECT * FROM users WHERE email=? AND disabled=0", (email,)) if ok else None
     if ok and check_password_hash((user or {}).get("password") or DUMMY_HASH, password) and user and user["password"]:
+        target=session.get("record_after_login")
         session.clear()
         session["uid"] = user["id"]
         session["auth"] = digest(user["password"])
-        return redirect(url_for("portfolio"))
+        return redirect(url_for("detail",**target) if target else url_for("portfolio"))
     flash("Sign-in failed. Check your details or request an access link.", "error")
     return render_template("login.html"), 401
 

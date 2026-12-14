@@ -64,6 +64,47 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(lines[2]["review"],"Review match")
         self.assertEqual(lines[0]["quantity"],"")
 
+    def test_ofc_and_pricing(self):
+        import re
+        owner=self.login("owner@example.test","owner-test-password")
+        base=self.post(owner,"/projects",dict(name="OFC trial",address="On the lake",closeout="10000")).location
+        pid=base.split("/")[-1]
+        users={}
+        with database(write=True) as db:
+            for role in ("vendor","client"):
+                users[role]=uid()
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                       (users[role],role+"@ofc.test",role,role,generate_password_hash("member-test-password")))
+                db.run("INSERT INTO members VALUES(?,?)",(pid,users[role]))
+        vendor=self.login("vendor@ofc.test")
+        client=self.login("client@ofc.test")
+        def token(path,key="version"):
+            return re.search('name="'+key+'" value="([^"]+)"',owner.get(path).text)[1]
+        group=self.add(owner,pid,"estimate","Framing",category="Shell",lines="Timber",lines_quantity="100",lines_price="1500",pricing="Markup",rate="10")
+        self.assertEqual(client.get(base+"/ofc").status_code,403)
+        self.assertEqual(owner.get(base+"/ofc?space=design").status_code,404)
+        url=base+"/pricing"
+        self.post(owner,url,dict(title="Lumber",version=token(url),partner=users["vendor"],line=group+"/0"))
+        with database() as db:
+            bid=entries(db,pid,"bid")[0]["id"]
+        self.act(owner,pid,bid,"issue")
+        page=vendor.get(base+"/r/"+bid).text
+        self.assertIn("Timber",page)
+        self.assertNotIn("150,000",page)
+        self.act(vendor,pid,bid,"quote",unit_rate="1600")
+        url=base+"/r/"+bid+"/pricing"
+        self.post(owner,url,dict(version=token(url)))
+        with database() as db:
+            self.assertEqual(entries(db,pid,"estimate")[0]["data"]["sell"],17600000)
+        url=base+"/ofc"
+        draft=self.post(owner,url,dict(version=token(url),title="Trial OFC",include=group)).location
+        self.assertEqual(owner.get(draft+"/download").mimetype,"application/pdf")
+        self.act(owner,pid,draft.split("/")[-1],"issue",review_stamp=token(draft,"review_stamp"))
+        self.assertEqual(client.get(draft+"/download").mimetype,"application/pdf")
+        with patch("portal.auth.smtp_ready",return_value=True), patch("portal.auth.smtp_connection") as mail:
+            self.post(owner,draft+"/notify")
+            self.assertEqual(mail.return_value.__enter__.return_value.send_message.call_count,1)
+
     def test_library_navigation(self):
         from portal.library_views import split_name
         from portal.records import save
