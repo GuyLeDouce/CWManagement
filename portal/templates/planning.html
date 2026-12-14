@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="page-head"><h1>Schedule</h1><a class="btn" href="{{ url_for('module',pid=project.id,kind='schedule') }}">Tasks</a></div>
+<nav class="spaces">{% for key,label in [('timeline','Gantt'),('calendar','Calendar'),('baseline','Baseline')] %}<a class="{{ 'current' if mode==key }}" href="{{ url_for('planning',pid=project.id,month=month,mode=key) }}">{{ label }}</a>{% endfor %}</nav>
+{% if is_management %}<details class="card rollup" {{ 'open' if preview is not none }}><summary>Plan dependent dates</summary>
+<p>Push unfinished work forward from the selected date. Later planned starts are kept. Dependent work begins on the next working day. Undated standalone milestones stay unscheduled.</p>
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><label>Earliest start<input type="date" name="anchor" value="{{ anchor }}" required></label><label>Project holidays · YYYY-MM-DD separated by spaces<input name="holidays" value="{{ holidays|join(' ') }}"></label><button class="btn secondary">Preview changes</button>
+{% if preview is not none %}{% for row,start,finish in preview %}<div class="list-row">{{ row.title }} · {{ row.data.start or 'Undated' }} → {{ start }} – {{ finish }}</div>{% endfor %}<input type="hidden" name="preview" value="{{ stamp }}"><button class="btn" name="confirm" value="yes">Apply {{ preview|length }} changes and holidays · includes published tasks</button>{% endif %}</form></details>{% endif %}
+<section class="card"><form class="buttons" method="get"><input type="hidden" name="space" value="{{ g.space }}"><input type="hidden" name="mode" value="{{ mode }}"><input type="month" name="month" value="{{ month }}"><button class="btn secondary">View month</button></form>
+<div class="table-scroll cw-scroll"><table class="planning">
+{% if mode=='calendar' %}<thead><tr>{% for name in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+{% for week in weeks %}<tr>{% for day in week %}<td class="day"><b>{{ day.day }}</b>{% for r in slots[day|string] %}<a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">{{ r.title }}</a>{% endfor %}</td>{% endfor %}</tr>{% endfor %}
+{% else %}<thead><tr><th>Task</th><th>Progress</th>{% if mode=='baseline' %}<th>At publication</th><th>Current</th>{% else %}{% for day in slots if day.startswith(month) %}<th>{{ day[-2:] }}</th>{% endfor %}{% endif %}</tr></thead>
+{% for r in rows %}<tr><td><a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">{{ r.title }}</a><small>{{ names.get(r.partner,'') }} · {{ r.status }}</small></td><td>{{ 100 if r.status=='Complete' else r.data.get('progress',0) }}%</td>
+{% if mode=='baseline' %}<td>{{ r.data.get('baseline',[])|join(' – ') or '—' }}</td><td>{{ r.data.start }} – {{ r.data.finish }}</td>{% else %}{% for day in slots if day.startswith(month) %}<td class="{{ 'bar' if r in slots[day] }} {{ 'done' if r.status=='Complete' }}"></td>{% endfor %}{% endif %}</tr>{% endfor %}
+{% endif %}</table></div></section>
+{% endblock %}

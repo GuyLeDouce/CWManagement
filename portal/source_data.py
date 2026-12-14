@@ -75,6 +75,8 @@ def parse_item(item, index):
         result["lines"] = [catalog_line(int(ref),by_id[ref]) if ref in by_id else
                            dict(name=name,quantity="",total=0,price=None,unit="",code="",cost_type="",review="Choose catalog line")
                            for name,ref in custom["links"]]
+        for line,formula in zip(result["lines"],custom.get("formulas",[])):
+            line["formula"]=formula
     return result
 
 def prepare(db, bundle):

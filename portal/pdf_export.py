@@ -37,10 +37,12 @@ def proposal_pdf(row, project):
                                   ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
         flow.append(grid)
 
+    if snapshot.get("preview"):
+        paragraph("DRAFT · For review only","Heading2")
     paragraph(snapshot["type"], "Title")
     paragraph(snapshot["project_name"], "Heading2")
     paragraph(snapshot["address"])
-    paragraph("Issued " + snapshot["issued"][:10])
+    paragraph(("Prepared " if snapshot.get("preview") else "Issued ") + snapshot["issued"][:10])
     paragraph(row["title"], "Heading2")
     paragraph(snapshot.get("body"))
     for key, label in [("vision", "Project brief"), ("sections", "Scope and service outline"),
@@ -51,6 +53,12 @@ def proposal_pdf(row, project):
     if snapshot.get("drawings"):
         paragraph("Drawing references", "Heading2")
         table([(f'{item["sheet"]} {item["title"]}', item["revision"]) for item in snapshot["drawings"]])
+    if snapshot["type"]!="Opinion of Forecasted Costs" and snapshot["specs"]:
+        paragraph("Design scope","Heading2")
+        for item in snapshot["specs"]:
+            paragraph(item["title"],"Heading3")
+            paragraph(item["body"])
+            paragraph(item["notes"])
     if snapshot["type"] == "Opinion of Forecasted Costs":
         paragraph("OFC acknowledgment", "Heading2")
         paragraph("Acknowledgment establishes the current scope and forecast and begins pre-construction. "
@@ -64,7 +72,11 @@ def proposal_pdf(row, project):
                 price = money(option["price"]) if option.get("price") is not None else "TBD"
                 paragraph(f'{option["name"]} — {price}. {option.get("description", "")}')
         paragraph("Allowance schedule (included in the OFC)", "Heading2")
-        table([(item["title"], money(item["allowance"])) for item in snapshot["specs"] if item["allowance"]])
+        allowances=[(item["title"],money(item["allowance"])) for item in snapshot["specs"] if item["allowance"]]
+        if allowances:
+            table(allowances)
+        else:
+            paragraph("No separate allowances.")
         decisions = [(item["title"], item["due"]) for item in snapshot["specs"] if item["due"]]
         if decisions:
             paragraph("Selection deadlines", "Heading2")

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from flask import abort, g, has_request_context
 
-SCOPED = {"estimate","proposal","change","invoice","bid","po","bill","spec","schedule"}
+SCOPED = {"estimate","proposal","change","invoice","bid","po","bill","spec","schedule","time"}
 
 def workspace():
     return getattr(g, "space", "build") if has_request_context() else "build"

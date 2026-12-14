@@ -187,3 +187,8 @@ if(sheet){
   window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
   preview();
 }
+document.querySelectorAll('[data-all]').forEach(btn=>btn.addEventListener('click',()=>{
+  const options=btn.form.elements[btn.dataset.all].options;
+  const value=![...options].every(o=>o.selected);
+  for(const option of options)option.selected=value;
+}));

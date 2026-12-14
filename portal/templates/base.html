@@ -13,7 +13,7 @@
 <header class="topbar">
 <a href="{{ url_for('portfolio') }}" class="brand"><img src="{{ url_for('static', filename='logo.webp') }}" alt="Cedar Winds Design-Build"><span>Project Portal</span></a>
 {% if g.user %}
-<nav class="toplinks" aria-label="Company"><a href="{{ url_for('portfolio') }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a>
+<nav class="toplinks" aria-label="Company"><a href="{{ url_for('portfolio') }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a><a href="{{ url_for('operations') }}">Operations</a>
 {% if g.user.role in ['owner','operations','finance','admin'] %}
 <a href="{{ url_for('company',kind='lead') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'lead' }}">Leads</a>
 <a href="{{ url_for('company',kind='report') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'report' }}">Reports</a>
@@ -35,6 +35,7 @@
 <a class="nav-item {{ 'selected' if kind == item or (row and row.kind == item) }}" href="{{ url_for('module',pid=project.id,kind=item) }}">{{ icon(item) }}{{ labels[item] }}</a>
 {% endfor %}
 {% endfor %}
+{% if is_management or g.user.role in ['shop','field'] %}<a class="nav-item" href="{{ url_for('hours',pid=project.id) }}">{{ icon('schedule') }}Hours</a>{% endif %}
 </nav>
 {% if g.user.role in ['owner','operations','pm','admin'] %}
 <a class="nav-item manage-link" href="{{ url_for('manage_project',pid=project.id) }}">{{ icon('settings') }} Project settings</a>

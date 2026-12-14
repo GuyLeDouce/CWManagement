@@ -67,7 +67,7 @@ def load_user():
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
-    if not g.user and not (request.blueprint == "auth" or request.endpoint in {"help_page","seed_measurements"}):
+    if not g.user and not (request.blueprint == "auth" or request.endpoint=="help_page"):
         return redirect(url_for("auth.login"))
 
 @app.after_request
@@ -451,11 +451,16 @@ def module(pid, kind):
         elif kind == "spec":
             rows.sort(key=lambda row: (row["data"].get("category") or "General", row["title"]))
         finance = finance_view(db, pid)[1] if kind in {"finance", "budget", "invoice"} else None
+        partners={m["id"]:m["name"] for m in people(db,pid)} if kind=="bid" and g.user["role"] in MANAGEMENT else {}
+        uncovered=[]
+        if kind=="bid" and g.user["role"] in FINANCE:
+            covered={i for r in rows if r["status"] not in {"Closed","Voided"} for i in r["data"].get("estimate_ids",[])}
+            uncovered=[r for r in entries(db,pid,"estimate") if r["id"] not in covered]
         starters = layouts(db, kind) if g.user["role"] in MANAGEMENT else {}
         if kind in {"estimate","schedule"}:
             rows.sort(key=lambda r: (r["data"].get("start") or "9999", r["data"].get("sequence", 999)))
         budget = budget_totals(db, pid) if kind == "budget" else []
-    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,
+    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -580,6 +585,16 @@ def form_record(pid, kind=None, identifier=None):
                         if line["name"]==old["name"] and line["quantity"]==old["quantity"]:
                             line.update(formula=old.get("formula",""),note=old.get("note",""))
                 audience, partner = set_record_visibility(db, pid, kind)
+                if kind=="bid" and not row:
+                    payload["package"]=uid()
+                    if payload.get("estimate_ids"):
+                        payload["target"]=sum(entry(db,i,pid)["data"]["cost"] for i in payload["estimate_ids"])
+                    invited=set(request.form.getlist("invite"))-{partner}
+                    eligible={m["id"] for m in people(db,pid) if m["role"] in PARTNERS}
+                    if not (invited|{partner})<=eligible:
+                        raise ValueError("Choose assigned trade partners or suppliers for bidding.")
+                    for other in invited:
+                        insert(db,pid,"bid",title,g.user["id"],partner=other,audience="assigned",body=body,data=payload)
                 if kind == "schedule":
                     schedule_checks(db, pid, payload, identifier)
                 if kind == "change" and payload.get("spec_id"):
@@ -617,6 +632,14 @@ def form_record(pid, kind=None, identifier=None):
                             update(db, media)
                     elif not row:
                         raise ValueError("Choose a file to upload.")
+                if not row and kind in {"file","photo"}:
+                    for extra in request.files.getlist("upload")[1:]:
+                        extra_data=dict(payload)
+                        if kind=="photo":
+                            extra_data["media"]=ASSET_TYPES.get(os.path.splitext(secure_filename(extra.filename))[1].lower(),"")
+                        other=insert(db,pid,kind,extra.filename[:180],g.user["id"],status=status,audience=audience,
+                            partner=partner,parent=link_record or None,body=body,data=extra_data)
+                        store_asset(db,other,extra,kind)
                 flash("Saved.", "success")
                 return redirect(url_for("detail", pid=pid, identifier=identifier))
             default = {"fee": 150000, "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
@@ -702,24 +725,31 @@ def download(pid, identifier):
     with database() as db:
         project = project_access(db, pid)
         row = allowed_entry(db, pid, identifier)
+        if row["kind"]=="proposal" and row["status"]=="Draft" and g.user["role"] in MANAGEMENT:
+            try:
+                issue_proposal(db,project,row,preview=True)
+            except ValueError as error:
+                flash(str(error),"error")
+                return redirect(url_for("detail",pid=pid,identifier=identifier))
+            return send_file(proposal_pdf(row,project),mimetype="application/pdf",download_name="draft-preview.pdf")
         if row["kind"] == "proposal" and row["data"].get("snapshot"):
             return send_file(proposal_pdf(row, project), mimetype="application/pdf", as_attachment=True,
                              download_name=secure_filename(row["title"]) + ".pdf")
         asset = db.one("SELECT * FROM assets WHERE id=?", (identifier,))
         if not asset:
             abort(404)
-    inline = request.args.get("inline") == "1" and asset["mime"].startswith(("image/", "video/"))
+    inline = request.args.get("inline") == "1" and asset["mime"].startswith(("image/", "video/","application/pdf"))
     return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=not inline,
                      download_name=asset["filename"], conditional=True)
 
-def issue_proposal(db, project, row):
+def issue_proposal(db, project, row, preview=False):
     data = row["data"]
     is_ofc = data["type"] == "Opinion of Forecasted Costs"
     eligible = len([person for person in people(db, project["id"]) if person["role"] == "client"])
-    if not 1 <= data["signatures"] <= eligible:
+    if not preview and not 1 <= data["signatures"] <= eligible:
         raise ValueError("Assign enough client accounts for the required signatures before issuing.")
     proposal_rows = entries(db, project["id"], "proposal")
-    if is_ofc and any(r["status"] in {"Issued", "Acknowledged"} and
+    if not preview and is_ofc and any(r["status"] in {"Issued", "Acknowledged"} and
                       r["data"].get("type") == data["type"] and r["id"] != row["id"]
                       for r in proposal_rows):
         raise ValueError("Void the earlier draft issue or use Client Requests if the OFC is already acknowledged.")
@@ -746,7 +776,9 @@ def issue_proposal(db, project, row):
     groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])]
     if any(record_account(r) != g.space for r in groups + raw_specs):
         raise ValueError("Choose scope and costs from this workspace.")
-    if any(line.get("quantity") == "" for r in groups+raw_specs for line in r["data"].get("lines",[])):
+    if not preview and any(r["data"].get("linked_estimate") and r["data"]["linked_estimate"] not in data.get("estimate_ids",[]) for r in raw_specs) and is_ofc:
+        raise ValueError("Include the estimate group for every linked specification.")
+    if not preview and any(line.get("quantity") == "" for r in groups+raw_specs for line in r["data"].get("lines",[])):
         raise ValueError("Complete the template quantities before issuing. Use 0 for unused lines.")
     if is_ofc and not groups:
         raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
@@ -761,12 +793,17 @@ def issue_proposal(db, project, row):
     if is_ofc and sum(item["allowance"] for item in specs) > subtotal:
         raise ValueError("The allowances included in scope exceed the OFC subtotal.")
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
-    snapshot.update(project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
+    for field in ("vision","sections","homework","conditions"):
+        snapshot[field]=(snapshot.get(field) or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
+    if not preview and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
+        raise ValueError("Replace unresolved template placeholders before issuing.")
+    snapshot.update(preview=preview,project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
                     specs=specs, subtotal=subtotal, tax=tax, total=total, tax_rate=data["tax"],
                     closeout=project["closeout"], draws=draws, drawings=drawings,
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
                                    for r in groups])
     data["snapshot"] = snapshot
+    data["scope_version"]=records.version([r["data"] for r in raw_specs])
 
 def actions_for(row):
     role, kind, status = g.user["role"], row["kind"], row["status"]
@@ -796,7 +833,12 @@ def actions_for(row):
         if kind == "plan" and status == "Published":
             actions["supersede"] = "Supersede revision"
         if kind == "bid" and status == "Issued":
-            actions["award"] = "Award bid"
+            if data.get("quotes"):
+                actions["award"] = "Award latest quote and draft PO"
+        if kind=="spec" and status=="Selected" and data.get("needs_approval") and choices_price(data) is not None and not data.get("approved_change"):
+            actions["variation"]="Prepare Client Request"
+        if kind=="bill" and status=="Posted" and role in FINANCE and not data.get("paid_at"):
+            actions["paid"]="Record payment confirmed in QuickBooks"
         if kind == "invoice" and status == "Draft" and role in FINANCE:
             actions["discard"] = "Discard draft"
     if role == "client":
@@ -819,6 +861,9 @@ def actions_for(row):
     return actions
 
 def sign_proposal(db, project, row):
+    version=row["data"].get("scope_version")
+    if version and version!=records.version([entry(db,i,project["id"])["data"] for i in row["data"].get("spec_ids",[])]):
+        raise ValueError("Scope changed after issue. Ask Cedar Winds to reissue the proposal.")
     signed = row["data"].setdefault("signed", [])
     snapshot = row["data"]["snapshot"]
     if snapshot.get("due") and snapshot["due"] < now()[:10]:
@@ -847,7 +892,33 @@ def sign_proposal(db, project, row):
 def act_record(db, project, row, action):
     data = row["data"]
     pid = project["id"]
+    if action=="paid":
+        data.update(paid_at=now(),paid_by=g.user["name"])
+        return "Posted"
+    if action=="award":
+        group=data.get("package",row["id"])
+        others=[r for r in entries(db,pid,"bid") if r["data"].get("package",r["id"])==group and r["id"]!=row["id"]]
+        if any(r["status"]=="Awarded" for r in others):
+            raise ValueError("Another quote already won this package.")
+        for r in others:
+            if r["status"] in {"Issued","Draft"}:
+                update(db,r,status="Closed")
+        data["purchase_order"]=insert(db,pid,"po",row["title"],g.user["id"],partner=row["partner"],audience="assigned",
+            body=row["body"],data=dict(bid_id=row["id"],amount=data["quotes"][-1]["amount"],category=data.get("category",""),due=""))
+        return "Awarded"
+    if action=="post" and data.get("po_id"):
+        order=entry(db,data["po_id"],pid)
+        if order["status"] not in {"Issued","Acknowledged","Delivered"} or order["data"].get("category")!=data.get("category"):
+            raise ValueError("Choose a released PO and match its cost code.")
+        total=sum(r["data"]["amount"] for r in entries(db,pid,"bill") if r["status"]=="Posted" and r["data"].get("po_id")==order["id"])
+        if total+data["amount"]>order["data"]["amount"] and not read_text("variance"):
+            raise ValueError("Enter a variance explanation before posting above the PO value.")
+        data["variance"]=read_text("variance")
     if action == "issue":
+        if row["kind"]=="po" and data.get("bid_id"):
+            bid=entry(db,data["bid_id"],pid)
+            if bid["status"]!="Awarded" or bid["partner"]!=row["partner"] or bid["data"].get("purchase_order",row["id"])!=row["id"]:
+                raise ValueError("Use the awarded bid's draft PO and assigned partner.")
         if row["kind"] == "change" and data.get("source")=="Selections":
             verify_delta(db,pid,row)
         if row["kind"] == "proposal":
@@ -935,6 +1006,22 @@ def record_action(pid, identifier):
             row = allowed_entry(db, pid, identifier)
             if action not in actions_for(row):
                 abort(403)
+            if action=="variation":
+                data=row["data"]
+                related=[r for r in entries(db,pid,"change") if r["data"].get("spec_id")==identifier
+                         and r["data"].get("source")=="Selections" and r["status"] in {"Issued","Draft","Accepted"}
+                         and r["data"].get("decision_id")==data.get("decision_id")]
+                if related:
+                    change=related[0]["id"]
+                else:
+                    amount=choices_price(data)-data["allowance"]
+                    baseline=finance_view(db,pid)[0]
+                    rate=baseline["data"]["snapshot"]["tax_rate"] if baseline else 1300
+                    change=insert(db,pid,"change",row["title"],g.user["id"],audience="client",
+                        body=data["options"][data["choice"]]["name"],data=dict(spec_id=identifier,source="Selections",
+                        category=data.get("category",""),decision_id=data.get("decision_id"),tax=rate,estimate_amount=amount,
+                        total=amount+prorate(amount,rate),lines=[],internal_delta=0))
+                return redirect(url_for("detail",pid=pid,identifier=change))
             if action == "revision":
                 preserved = {key: value for key, value in row["data"].items()
                              if key not in {"snapshot", "signed", "decisions", "layout_row", "accepted_at", "choice", "chosen_at", "chosen_by", "on_behalf", "needs_approval", "released_at", "released_by"}}
@@ -1087,7 +1174,10 @@ def company_record_change(db, kind, intent):
         row = entry(db, identifier)
         if row["project"] or row["kind"] != kind:
             abort(404)
-        if kind=="template" and intent=="edit":
+        if kind=="lead" and intent=="edit" and row["status"]!="Converted":
+            row["data"].update(read_fields(db,kind,None))
+            update(db,row,title=read_title(),body=read_text("body"))
+        elif kind=="template" and intent=="edit":
             if row["author"]=="migration":
                 abort(403)
             row["data"]=read_fields(db,kind,None)
@@ -1310,19 +1400,6 @@ def verify_delta(db,pid,row):
         data["approved_change"]=row["id"]
         update(db,spec)
 
-@app.route("/setup/measurements",methods=["GET","POST"])
-def seed_measurements():
-    if request.method=="GET":
-        return render_template("measure_transfer.html")
-    import hashlib
-    raw=request.form.get("measurements","")
-    if hashlib.sha256(raw.encode()).hexdigest()!="7e356df7e9da6c2159d715a2995e915d71e403607a4c18ad4fbf339d58a2b8c6":
-        abort(400)
-    with database(write=True) as db:
-        db.run("INSERT INTO settings(key,value) VALUES('directory.measurements',?) ON CONFLICT(key) DO NOTHING",(raw,))
-        saved=source(db,"measurements")
-        return jsonify(templates=len(saved),measurements=sum(map(len,saved.values())))
-
 def sheet_state(db,pid):
     key=f"sheet.{pid}.{g.space}"
     state=source(db,key) or {"values":{},"area":"","tax":1300,"history":[]}
@@ -1330,6 +1407,9 @@ def sheet_state(db,pid):
     rows=entries(db,pid,"estimate")
     rows.sort(key=lambda r:(r["data"].get("source_name",""),r["data"].get("sequence",999),r["title"]))
     for r in rows:
+        for line in r["data"].get("lines",[]):
+            for param in re.findall(r"\[([^\[\]]+)\]",line.get("formula","")):
+                state["values"].setdefault(param.strip(),"")
         for name in library.get(r["data"].get("source_name"),[]):
             state["values"].setdefault(name,"")
     return key,state,library,rows
@@ -1416,3 +1496,165 @@ def worksheet(pid):
             return jsonify(summary=summary,lines=result,groups=[money(r["data"]["sell"]) for r in rows])
         except (ValueError,InvalidOperation,KeyError) as error:
             return jsonify(error=str(error) or "Check the worksheet values."),400
+
+from .planning import plan,calendar_view
+
+@app.route("/p/<pid>/planning",methods=["GET","POST"])
+def planning(pid):
+    if "schedule" not in tabs(g.user["role"]):
+        abort(403)
+    month=request.args.get("month") or now()[:7]
+    preview=None
+    mode=request.args.get("mode","timeline")
+    with database(write=request.method=="POST") as db:
+        project=project_access(db,pid)
+        if request.method=="POST":
+            require_role(MANAGEMENT)
+            db.lock(pid)
+        rows=[r for r in entries(db,pid,"schedule") if visible(r,g.user)]
+        rows.sort(key=lambda r:(r["data"].get("start") or "9999",r["data"].get("sequence",999)))
+        key="holidays."+pid
+        holidays=source(db,key) or []
+        version=records.version([rows,holidays])
+        anchor=request.form.get("anchor",now()[:10])
+        if request.method=="POST":
+            if request.form.get("version")!=version:
+                abort(409,"Schedule changed. Refresh the preview.")
+            holidays=read_text("holidays").replace(","," ").split()
+            try:
+                for day in holidays:
+                    date.fromisoformat(day)
+                preview=plan(rows,date.fromisoformat(anchor),holidays)
+            except (ValueError,OverflowError) as error:
+                abort(400,str(error))
+            if request.form.get("confirm")=="yes":
+                if records.version([preview,holidays])!=request.form.get("preview"):
+                    abort(409,"Dates changed. Preview again.")
+                for row,start,finish in preview:
+                    row["data"].update(start=start,finish=finish)
+                    update(db,row)
+                records.save(db,key,holidays)
+                flash(f"{len(preview)} dates updated. Published tasks are visible immediately.","success")
+                return redirect(url_for("planning",pid=pid,month=anchor[:7]))
+        try:
+            weeks,slots=calendar_view(rows,month)
+        except (ValueError,OverflowError):
+            abort(400)
+        names={p["id"]:p["name"] for p in people(db,pid)} if g.user["role"] in MANAGEMENT else {}
+    return render_template("planning.html",project=project,kind="schedule",mode=mode,rows=rows,month=month,
+        weeks=weeks,slots=slots,version=version,preview=preview,stamp=records.version([preview,holidays]),
+        anchor=anchor,holidays=holidays,names=names)
+
+@app.route("/operations",methods=["GET","POST"])
+def operations():
+    role=g.user["role"]
+    today=date.fromisoformat(now()[:10])
+    tasks=[]
+    period=request.args.get("period","open")
+    counts=defaultdict(int)
+    with database(write=request.method=="POST") as db:
+        marker="inbox."+g.user["id"]
+        if request.method=="POST":
+            records.save(db,marker,now())
+            return redirect(url_for("operations",period="messages"))
+        read_at=source(db,marker) or ""
+        projects=db.all("SELECT * FROM projects ORDER BY name") if role in {"owner","operations"} else db.all(
+            "SELECT p.* FROM projects p JOIN members m ON p.id=m.project WHERE m.uid=? ORDER BY p.name",(g.user["id"],))
+        for project in projects:
+            rows=entries(db,project["id"],space="all")
+            by_id={r["id"]:r for r in rows}
+            used={v for r in rows if r["kind"]=="invoice" and r["status"]!="Voided" for v in r["data"].get("adjustments",[])}
+            for r in rows:
+                kind=r["kind"]
+                if kind=="comment":
+                    parent=by_id.get(r["parent"])
+                    if not parent or not visible(parent,g.user) or not visible(r,g.user):
+                        continue
+                    target=parent
+                elif visible(r,g.user) and kind in {"proposal","change","spec","schedule","todo","invoice","bid","bill","po","warranty","message","log"}:
+                    target=r
+                else:
+                    continue
+                data=r["data"]
+                if kind=="spec" and data.get("type")!="Selection":
+                    continue
+                status=r["status"]
+                due=data.get("due") or data.get("finish") or data.get("start") or ""
+                active=status in {"Open","Issued","Requested","Selected","Published","Acknowledged","Draft"}
+                if kind=="proposal" and status=="Acknowledged":
+                    active=False
+                if kind=="log":
+                    active=bool(data.get("flag"))
+                if kind=="change" and status=="Accepted" and r["id"] not in used and role in FINANCE:
+                    status="Unbilled"
+                    active=True
+                if kind=="invoice" and status=="Reconciled":
+                    active=data["posted_total"]>data.get("payments",0)+data.get("qb_credit",0)
+                    status="Outstanding" if active else "Settled"
+                filters=["activity"]
+                if active:
+                    filters.append("open")
+                    if due and due<str(today):
+                        filters.append("overdue")
+                    if str(today)<=due<=str(today+timedelta(days=7)):
+                        filters.append("week")
+                    if r["partner"]==g.user["id"]:
+                        filters.append("mine")
+                    if status=="Unbilled":
+                        filters.append("unbilled")
+                if kind in {"message","comment"}:
+                    filters.append("messages")
+                    if r["author"]!=g.user["id"] and r["created"]>read_at:
+                        filters.append("unread")
+                for f in filters:
+                    counts[f]+=1
+                if period in filters:
+                    tasks.append(dict(project=project["name"],pid=project["id"],kind=kind,
+                        title=target["title"],id=target["id"],status=status,space=record_account(target) if target["kind"] in SCOPED else "shared",
+                        due=due,updated=r["updated"],author=r["title"] if kind=="comment" else ""))
+    if period in {"activity","messages","unread"}:
+        tasks.sort(key=lambda r:r["updated"],reverse=True)
+    else:
+        tasks.sort(key=lambda r:r["due"] or "9999")
+    return render_template("operations.html",counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
+
+@app.route("/p/<pid>/hours",methods=["GET","POST"])
+def hours(pid):
+    require_role(MANAGEMENT|CREW)
+    with database(write=request.method=="POST") as db:
+        project=project_access(db,pid)
+        if request.method=="POST":
+            db.lock(pid)
+        manager=g.user["role"] in {"owner","pm","operations","finance"}
+        user=g.user["id"]
+        rows=[r for r in entries(db,pid,"time") if manager or r["author"]==user]
+        if request.method=="POST":
+            intent=read_text("intent")
+            if intent=="log":
+                try:
+                    day=date.fromisoformat(read_text("day"))
+                    duration=integer_money(read_text("hours"))
+                    if str(day)>now()[:10] or not 0<duration<=2400:
+                        raise ValueError
+                    total=sum(r["data"]["hours"] for r in entries(db,pid,"time",space="all")
+                              if r["author"]==user and r["data"]["day"]==str(day) and r["status"]!="Returned")
+                    if total+duration>2400:
+                        raise ValueError
+                    insert(db,pid,"time",read_title(),user,status="Submitted",body=read_text("body"),
+                           data=dict(day=str(day),hours=duration,person=g.user["name"]))
+                except ValueError:
+                    abort(400,"Enter a work date through today, activity and positive hours up to 24 per day.")
+            elif manager and intent in {"Approved","Returned"}:
+                row=next((r for r in rows if r["id"]==read_text("id") and r["status"]=="Submitted"),None)
+                if not row or row["author"]==user:
+                    abort(403)
+                row["data"].update(reviewer=g.user["name"],reviewed=now())
+                update(db,row,status=intent)
+            else:
+                abort(403)
+            return redirect(url_for("hours",pid=pid))
+        totals=defaultdict(lambda:[0,0])
+        for r in rows:
+            if r["status"]!="Returned":
+                totals[r["title"]][int(r["status"]=="Approved")]+=r["data"]["hours"]
+    return render_template("hours.html",project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])

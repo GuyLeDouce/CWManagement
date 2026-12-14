@@ -78,7 +78,9 @@ ROOM = field("room", "Room / location")
 AMOUNT = field("amount", "Amount before tax", "money")
 COMPANY_FIELDS = {
     "lead": [field("email", "Email", "email"), field("phone", "Phone"), field("address", "Property address"),
-             field("consult", "Free consultation", "datetime-local")],
+             field("consult", "Free consultation", "datetime-local"),field("lake","Lake"),field("township","Township"),
+             field("scope","Project type"),field("area","Approximate square footage"),field("revenue","Estimated revenue","money"),
+             field("probability","Probability","percent"),field("sale","Estimated close","date"),field("next","Next activity"),field("followup","Follow-up date","date")],
     "template": [field("template_type", "Template type", "select", "Project", "Design proposal", "Construction OFC", "Cost catalog", "Specs & selections", "Schedule"),
                  field("categories", "Categories or sections, one per line", "textarea"),
                  field("tasks", "Milestones or tasks, one per line", "textarea")],
@@ -113,10 +115,11 @@ FIELDS = {
                field("tax", "Tax percentage", "percent"), field("internal_delta","Internal cost change before tax (management only)","money"), field("schedule_impact", "Schedule impact")],
     "schedule": [START, field("workdays","Workdays (optional, calculates finish Monday–Friday)","integer"), field("progress","Progress % (0–99)","integer"), field("finish", "Finish date", "date"), field("predecessors", "Predecessors", "schedule_multi"),
                  field("milestone", "Milestone draw", "milestone")],
-    "todo": [DUE], "log": [field("weather", "Weather observed"), field("flag", "Site flag")],
+    "todo": [DUE], "log": [field("weather", "Weather observed"), field("flag", "Site flag"),field("crew","Team on site"),field("trades","Trades on site"),
+        field("deliveries","Deliveries and equipment"),field("inspection","Inspections"),field("delays","Delays"),field("next","Work planned")],
     "plan": [field("sheet", "Drawing number"), field("revision", "Revision"), DUE],
     "warranty": [ROOM, DUE],
-    "bid": [CATEGORY, DUE], "po": [CATEGORY, field("bid_id", "Awarded bid package", "bid"), AMOUNT, DUE],
+    "bid": [CATEGORY, DUE,field("target","Internal estimate before tax","money"),field("estimate_ids","Cost groups (internal)","estimate_multi")], "po": [CATEGORY, field("bid_id", "Awarded bid package", "bid"), AMOUNT, DUE],
     "bill": [CATEGORY, field("po_id", "Matched purchase order", "po"), field("reference", "Vendor invoice number"), AMOUNT, DUE],
     "inventory": [field("quantity", "Quantity on hand", "integer"), field("unit", "Unit"), field("location", "Storage location")],
 }

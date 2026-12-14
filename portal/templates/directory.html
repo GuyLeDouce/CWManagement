@@ -8,7 +8,7 @@
 <form class="template-load" method="get"><input name="q" placeholder="Search all fields" value="{{ query }}"><button class="btn">Search</button></form>
 {% if section=='contacts' and not total %}<p>The source Contacts view returned no records. Trade partners and team members are listed separately.</p>{% endif %}
 <table><thead><tr><th></th>{% for label in sections[section][1] %}<th>{{ label }}</th>{% endfor %}</tr></thead><tbody>
-{% for i,row in indexed %}<tr><td><a href="{{ url_for('edit_directory',section=section,pos=i,q=query) }}">Edit</a></td>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></section>
+{% for i,row in indexed %}<tr><td><a href="{{ url_for('edit_directory',section=section,pos=i,q=query) }}">Edit</a>{% if section in ['contacts','partners','team'] and g.user.role in ['owner','operations','admin'] %} · <a href="{{ url_for('company',kind='people',person=(row[1] or row[0]) if section=='partners' else row[0],address=row[3] if section=='partners' else row[1] if section=='team' else row[2]) }}">Prepare invite</a>{% endif %}</td>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></section>
 {% elif section=='specs' %}
 {% if detail is not none %}
 <section class="card"><h2>{{ rows[request.args.item|int].name }}</h2>

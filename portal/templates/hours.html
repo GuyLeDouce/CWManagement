@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-head"><h1>Hours · {{ g.space|title }}</h1><button type="button" class="btn secondary" data-export="time">Export CSV</button></div>
+<div class="two-col"><section class="card"><h2>Log work</h2><form method="post" class="stack">{{ shield() }}
+<label>Activity or cost code<input name="title" required list="activities"></label><datalist id="activities">{% for title in totals %}<option value="{{ title }}">{% endfor %}</datalist>
+<div class="pair"><label>Day<input type="date" name="day" value="{{ today }}" max="{{ today }}" required></label><label>Hours after breaks<input type="number" name="hours" min=".01" max="24" step=".01" required></label></div>
+<label>Notes<textarea name="body"></textarea></label><button class="btn" name="intent" value="log">Submit hours</button></form></section>
+<section class="card table-scroll"><h2>{{ 'Project' if manager else 'My' }} totals</h2><table><thead><tr><th>Activity</th><th>Pending</th><th>Approved</th></tr></thead>{% for title,amount in totals.items() %}<tr><td>{{ title }}</td><td>{{ amount[0]/100 }}</td><td>{{ amount[1]/100 }}</td></tr>{% endfor %}</table></section></div>
+<section class="card table-scroll rollup"><table id="time"><thead><tr><th>Day</th><th>Name</th><th>Activity</th><th>Hours</th><th>Notes</th><th>Status</th><th>Review</th></tr></thead>
+{% for r in rows %}<tr><td>{{ r.data.day }}</td><td>{{ r.data.person }}</td><td>{{ r.title }}</td><td>{{ r.data.hours/100 }}</td><td>{{ r.body }}</td><td>{{ r.status }}</td><td>{{ r.data.reviewer }}{% if manager and r.author!=g.user.id and r.status=='Submitted' %}<form method="post">{{ shield() }}<input type="hidden" name="id" value="{{ r.id }}"><button class="btn small" name="intent" value="Approved">Approve</button> <button class="btn small secondary" name="intent" value="Returned">Return</button></form>{% endif %}</td></tr>{% endfor %}</table></section>
+{% endblock %}

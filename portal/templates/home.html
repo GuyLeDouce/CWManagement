@@ -15,7 +15,7 @@
 {% if finance %}<section class="stat"><span class="stat-icon">{{ icon('finance') }}</span><div><small>Amount due</small><strong>{{ money(finance.due) }}</strong></div></section>{% else %}<section class="stat"><span class="stat-icon">{{ icon('log') }}</span><div><small>Recent updates</small><strong>{{ updates|length }}</strong></div></section>{% endif %}
 </div>
 <div class="dashboard-grid">
-<section class="card"><div class="card-head"><h2>Needs attention</h2></div>{% for row in actions %}{{ linked(row) }}{% else %}<p class="muted">No open decisions or actions to review.</p>{% endfor %}</section>
+<section class="card"><div class="card-head"><h2>Needs attention · {{ actions|length }}</h2><a href="{{ url_for('operations') }}">All projects</a></div>{% for row in actions[:12] %}{{ linked(row) }}{% else %}<p class="muted">No open decisions or actions to review.</p>{% endfor %}</section>
 <section class="card"><div class="card-head"><h2>Upcoming schedule</h2><a href="{{ url_for('module',pid=project.id,kind='schedule') }}">Full schedule {{ icon('right') }}</a></div>
 {% for row in (schedule|rejectattr('status','equalto','Complete')|list)[:5] %}{% if loop.index <= 5 %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><div><strong>{{ row.title }}</strong><small>{{ row.data.get('start') or 'Date to be confirmed' }}</small></div>{{ icon('right') }}</a>{% endif %}{% else %}<p class="muted">Upcoming work will appear when the schedule is published.</p>{% endfor %}</section>
 {% if finance %}<section class="card"><div class="card-head"><h2>Finances</h2><a href="{{ url_for('module',pid=project.id,kind='finance') }}">View details {{ icon('right') }}</a></div>{% include 'finance.html' %}</section>{% endif %}

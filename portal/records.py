@@ -62,6 +62,10 @@ def sync_proposal(db, record, old_name):
 def edit_item(record, pos, catalog):
     form = request.form
     raw = record["items"][pos] if pos < len(record["items"]) else ["","",""]
+    from .estimating import quantity
+    import re
+    formulas=[]
+    expressions=form.getlist("formula")
     links = []
     index = catalog_index(catalog)
     for name, ref in zip(form.getlist("lines"), form.getlist("lines_catalog_id"), strict=True):
@@ -74,6 +78,13 @@ def edit_item(record, pos, catalog):
             if len(matches)==1:
                 ref = str(matches[0][0])
                 name = matches[0][1][0]
+        expr=expressions[len(links)].strip() if len(expressions)>len(links) else ""
+        if expr:
+            params=re.findall(r"\[([^\[\]]+)\]",expr)
+            if not params:
+                raise ValueError("Template formulas must use a bracketed measurement. Enter fixed quantities in the project.")
+            quantity(expr,{k.strip():"" for k in params})
+        formulas.append(expr)
         links.append([name.strip(),ref])
     options = [dict(name=name.strip(),description=desc,price=None,image="",cost_lines=[])
                for name,desc in zip(form.getlist("choice"),form.getlist("description"),strict=True) if name.strip()]
@@ -81,7 +92,7 @@ def edit_item(record, pos, catalog):
     item_type = form.get("type")
     if item_type not in {"Specification","Selection","Actual cost allowance"}:
         raise ValueError("Choose an item type.")
-    fields.update(type=item_type,links=links,options=options)
+    fields.update(type=item_type,links=links,options=options,formulas=formulas)
     record["items"][pos:pos+1] = [[required(form["category"]),required(form["title"]),raw[2],fields]]
 
 

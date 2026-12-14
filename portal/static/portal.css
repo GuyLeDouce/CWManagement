@@ -48,3 +48,9 @@ h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(29px,4.2vw,47px);line-height:1.08;
 .cw-sheet .cw-grid h2{margin:0}
 .cw-sheet button:disabled{opacity:.55}
 #sheet-status{font-weight:600;color:#006b74}
+.planning td.bar{background:#00a0aa;border-right:1px solid #73ced1}
+.planning td.bar.done{background:#214967}
+.planning td.day{vertical-align:top;min-width:118px;height:100px;white-space:normal}
+.day a,.planning small{display:block;font-size:12px}
+.day a{padding:5px;background:#e2f4f2;border-radius:4px;margin:3px 0}
+.late{color:#ab4218;font-weight:700}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% macro cost(line) %}
 <div class="repeat-row">
+<label>Formula<input name="formula" value="{{ line.formula }}" placeholder="ceil([Area]/32)"></label>
 <label>Cost line<input name="lines" value="{{ line.name }}" required></label>
 <input type="hidden" name="lines_catalog_id" value="{{ line.catalog_id }}">
 <label>Code<input name="lines_code" value="{{ line.code }}" readonly></label>

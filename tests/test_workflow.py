@@ -93,6 +93,7 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(one.get(f"/p/{pid}/r/{spec}").status_code, 404)
         proposal = self.add(owner, pid, "proposal", "Pilot OFC", type="Opinion of Forecasted Costs",
                             signatures="2", tax="13", estimate_ids=estimate, spec_ids=spec)
+        self.assertEqual(owner.get(f"/p/{pid}/r/{proposal}/download").mimetype,"application/pdf")
         self.act(owner, pid, proposal, "issue")
         pdf = one.get(f"/p/{pid}/r/{proposal}/download")
         self.assertEqual(pdf.status_code, 200)
@@ -106,6 +107,9 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(unassigned.get(f"/p/{pid}/r/{spec}").status_code, 404)
         self.post(trade, f"/p/{pid}/r/{spec}/comment", {"body": "Trade-only question"})
         self.assertNotIn(b"Trade-only question", one.get(f"/p/{pid}/r/{spec}").data)
+        self.post(owner,f"/p/{pid}/r/{spec}/comment",dict(channel="trade",body="Reply to trade"))
+        self.assertIn(b"Reply to trade",trade.get(f"/p/{pid}/r/{spec}").data)
+        self.assertNotIn(b"Reply to trade",one.get(f"/p/{pid}/r/{spec}").data)
         self.act(one, pid, spec, "choose", option="0")
         self.act(owner, pid, spec, "release")
         self.assertIn(b"An accepted Client Request is required", owner.get(f"/p/{pid}/r/{spec}").data)
@@ -234,6 +238,57 @@ class PortalWorkflow(unittest.TestCase):
                 with self.assertRaises(smtplib.SMTPAuthenticationError):
                     smtp_connection()
                 self.assertEqual(smtp.call_count, 1)
+
+    def test_field_planning(self):
+        import re
+        c=self.login("owner@example.test","owner-test-password")
+        path=self.post(c,"/projects",{"name":"Planning pilot","closeout":"10000"}).location
+        pid=path.split("/")[-1]
+        one=self.add(c,pid,"schedule","Foundation",start="2027-03-05",workdays=2,audience="shared")
+        two=self.add(c,pid,"schedule","Framing",predecessors=one,workdays=2,audience="shared")
+        for page in ["/operations","/operations?period=messages",path+"/planning",path+"/planning?mode=calendar",
+                     path+"/planning?mode=baseline",path+"/hours",path+"/t/bid",path+"/t/budget",path+"/t/invoice",
+                     "/company/lead","/company/people","/company/template",path+"/t/estimate",path+"/t/proposal/new"]:
+            self.assertEqual(c.get(page).status_code,200,page)
+        url=path+"/planning"
+        def field(page,key):
+            return re.search(b'name="'+key+b'" value="([a-f0-9]+)"',page.data)[1].decode()
+        post=dict(version=field(c.get(url),b"version"),anchor="2027-03-05",holidays="2027-03-08")
+        preview=self.post(c,url,post,200)
+        self.assertIn(b"2027-03-10",preview.data)
+        self.post(c,url,dict(post,preview=field(preview,b"preview"),confirm="yes"))
+        with database() as db:
+            self.assertEqual(next(r for r in entries(db,pid,"schedule") if r["id"]==two)["data"]["finish"],"2027-03-11")
+        self.post(c,path+"/hours",dict(intent="log",day="2025-03-05",hours="2.5",title="Field"))
+        self.assertIn(b"2.5",c.get(path+"/hours").data)
+        self.assertNotIn(b"2.5</td>",c.get(path+"/hours?space=design").data)
+        self.post(c,"/company/lead",dict(title="Lake project",probability="20",revenue="1000"),302)
+        self.assertIn(b"$200.00",c.get("/company/lead").data)
+        self.post(c,"/operations")
+        for role in ("vendor","trade"):
+            with database(write=True) as db:
+                identifier=uid()
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                       (identifier,role+"@bid.test",role,role,generate_password_hash("member-test-password")))
+                db.run("INSERT INTO members VALUES(?,?)",(pid,identifier))
+                if role=="vendor":
+                    vendor=identifier
+        bid=self.add(c,pid,"bid","Tender",partner=identifier,invite=vendor,category="Wall")
+        with database() as db:
+            bids=entries(db,pid,"bid")
+            self.assertEqual(len(bids),2)
+        for r in bids:
+            self.act(c,pid,r["id"],"issue")
+        trade=self.login("trade@bid.test")
+        self.assertEqual(trade.get(path+"/worksheet").status_code,403)
+        self.assertEqual(trade.get("/company/records/catalog").status_code,403)
+        self.act(trade,pid,bid,"quote",quote_amount="999")
+        self.assertIn(b"$999.00",c.get(path+"/t/bid").data)
+        self.act(c,pid,bid,"award")
+        with database() as db:
+            self.assertEqual(entries(db,pid,"po")[0]["data"]["amount"],99900)
+            self.assertEqual(sorted(r["status"] for r in entries(db,pid,"bid")),["Awarded","Closed"])
+        self.assertEqual(c.get(path+"/t/po").status_code,200)
 
     def test_measurements(self):
         import re

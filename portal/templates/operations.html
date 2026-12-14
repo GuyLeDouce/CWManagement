@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb">Cedar Winds · {{ today }}</div><h1>Operations</h1></div><button type="button" class="btn secondary" data-export="queue">Export CSV</button></div>
+<nav class="spaces">{% for key,label in [('open','Open'),('mine','Assigned to me'),('overdue','Overdue'),('week','Next 7 days'),('unbilled','Unbilled changes'),('unread','New messages'),('messages','Conversations'),('activity','All activity')] if key!='unbilled' or finance %}<a class="{{ 'current' if key==period }}" href="{{ url_for('operations',period=key) }}">{{ label }} · {{ counts[key] }}</a>{% endfor %}</nav>
+{% if period in ['messages','unread'] %}<form class="rollup" method="post">{{ shield() }}<button class="btn secondary">Mark all conversations read</button></form>{% endif %}
+<section class="card"><div class="card-head"><h2>{{ tasks|length }} records</h2><input type="search" placeholder="Project, task, type or status" data-find="#queue tbody tr"></div>
+<div class="table-scroll cw-scroll"><table id="queue"><thead><tr><th>Item</th><th>Project</th><th>Phase</th><th>Type</th><th>Status</th><th>Due / finish</th><th>Last activity</th></tr></thead><tbody>
+{% for task in tasks %}<tr><td><a href="{{ url_for('detail',pid=task.pid,identifier=task.id) }}">{{ task.title }}</a> {{ task.author }}</td><td>{{ task.project }}</td><td>{{ task.space|title }}</td><td>{{ labels.get(task.kind,'Reply') }}</td><td>{{ task.status }}</td><td class="{{ 'late' if task.due and task.due<today }}">{{ task.due }}</td><td>{{ task.updated[:16]|replace('T',' ') }}</td></tr>{% endfor %}</tbody></table></div>
+{% if not tasks %}<p>Nothing in this view.</p>{% endif %}</section>
+{% endblock %}
