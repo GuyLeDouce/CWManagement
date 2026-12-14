@@ -457,6 +457,7 @@ def module(pid, kind):
             covered={i for r in rows if r["status"] not in {"Closed","Voided"} for i in r["data"].get("estimate_ids",[])}
             uncovered=[r for r in entries(db,pid,"estimate") if r["id"] not in covered]
         starters = layouts(db, kind) if g.user["role"] in MANAGEMENT else {}
+        starters = dict(sorted(starters.items(),key=lambda pair:natural(pair[1][0])))
         if kind in {"estimate","schedule"}:
             rows.sort(key=lambda r: (r["data"].get("start") or "9999", r["data"].get("sequence", 999)))
         applied={}
@@ -669,7 +670,7 @@ def form_record(pid, kind=None, identifier=None):
         defaults = project_defaults(db, pid)
         options["categories"] = defaults["categories"]
         if role in MANAGEMENT and kind in {"spec","estimate","change"}:
-            options["catalog"] = [catalog_line(i, r) for i,r in enumerate(source(db,"catalog"))]
+            options["catalog"] = picker(source(db,"catalog"))
         if kind == "estimate":
             default.update(pricing=defaults["pricing"], rate=defaults["rate"])
         templates = [template for template in entries(db, kind="template")
@@ -1371,6 +1372,7 @@ def apply_starter(pid, kind):
         flash(str(error), "error")
     return redirect(url_for("module", pid=pid, kind=kind))
 
+from .library_views import picker, split_name, catalog_view, natural
 from .source_data import LABELS as DIRECTORY, source, catalog_line, catalog_index, parse_item
 
 @app.route("/company/records/<section>")
@@ -1390,7 +1392,13 @@ def directory(section):
             detail = [parse_item(item,index) for item in rows[n]["items"]]
     total = len(rows)
     indexed = [(i,r) for i,r in enumerate(rows) if not DIRECTORY[section][1] or not query or query in " ".join(r).casefold()]
-    return render_template("directory.html", section=section, sections=DIRECTORY, rows=rows,
+    if section in {"specs","schedules","proposals"}:
+        indexed.sort(key=lambda pair:natural(pair[1] if isinstance(pair[1],str) else pair[1]["name"]))
+    if detail is not None:
+        for pos,it in enumerate(detail):
+            it["position"]=pos
+        detail.sort(key=lambda it:(natural(it["category"]),natural(it["title"])))
+    return render_template("directory.html", library=catalog_view(rows,request.args) if section=="catalog" else None, split_name=split_name, section=section, sections=DIRECTORY, rows=rows,
                            query=query, total=total, detail=detail, indexed=indexed)
 
 from . import records
@@ -1420,8 +1428,8 @@ def edit_directory(section,pos):
             raw = record["items"][item] if item<len(record["items"]) else ["","",""]
             parsed = parse_item(raw,catalog_index(catalog))
         version = records.version(record)
-        back = url_for("directory",section=section,item=pos if section=="specs" and not creating else None,
-                       q=request.args.get("q") or None)
+        back = url_for("directory",section=section,**({"item":pos} if section=="specs" and not creating else {}),
+                       q=request.args.get("q") or None, **({k:request.args[k] for k in ("account","type","sort","page","item") if k in request.args} if section=="catalog" else {}))
         if request.method=="POST":
             if version!=request.form.get("version"):
                 abort(409,"This record has changed. Reload before editing again.")
@@ -1431,8 +1439,8 @@ def edit_directory(section,pos):
                 abort(400,str(error))
             flash("Saved to Cedar Winds. Existing project records are unchanged.","success")
             return redirect(url_for("directory",section=section,item=pos) if section=="specs" else back)
-        options = dict(catalog=[catalog_line(i,r) for i,r in enumerate(catalog)])
-    return render_template("record_edit.html",section=section,meta=DIRECTORY[section],record=record,
+        options = dict(catalog=picker(catalog))
+    return render_template("record_edit.html",split_name=split_name,section=section,meta=DIRECTORY[section],record=record,
                            parsed=parsed,version=version,options=options,back=back,
                            creating=creating or (item is not None and item==len(record["items"])))
 

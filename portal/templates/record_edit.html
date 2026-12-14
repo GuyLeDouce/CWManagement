@@ -28,7 +28,8 @@
 <section class="card"><form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
 {% if meta[1] %}
 <p>{{ 'New pricing applies to future template pulls. Existing project prices stay unchanged.' if section=='catalog' else 'Directory information only. These changes do not send invitations or update login permissions.' }}</p>
-{% for label in meta[1] %}<label>{{ label }}{% if label=='Summary' %}<textarea name="field{{ loop.index0 }}">{{ record[loop.index0] }}</textarea>{% else %}<input name="field{{ loop.index0 }}" value="{{ record[loop.index0] }}" {{ 'required' if loop.first and section!='partners' }}>{% endif %}</label>{% endfor %}
+{% if section=='catalog' %}{% set number,description=split_name(record[0]) %}<label>Item code<input name="number" value="{{ number }}" placeholder="e.g. 0500"></label>{% endif %}
+{% for label in meta[1] %}<label>{{ label }}{% if label=='Summary' %}<textarea name="field{{ loop.index0 }}">{{ record[loop.index0] }}</textarea>{% else %}<input name="field{{ loop.index0 }}" value="{{ description if section=='catalog' and loop.first else record[loop.index0] }}" {{ 'required' if loop.first and section!='partners' }}>{% endif %}</label>{% endfor %}
 {% elif parsed %}
 <h2>{{ record.name }}</h2>
 <div class="pair"><label>Category<input name="category" required value="{{ parsed.category }}"></label><label>Room<input name="room" value="{{ parsed.room }}"></label></div>

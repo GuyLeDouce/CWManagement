@@ -124,6 +124,17 @@ def edit(db, section, rows, pos, item, catalog):
         if not any(values[:3] if section=="partners" else values[:1]):
             raise ValueError("Enter a name or description.")
         if section=="catalog":
+            if "number" in form:
+                from .library_views import split_name
+                import re
+                number=form["number"].strip()
+                if number and number!=split_name(record[0])[0] and not (re.fullmatch(r"[A-Za-z0-9.-]+",number) and any(c.isdigit() for c in number)):
+                    raise ValueError("Enter a numeric item code such as 0500 or 0500.01, or leave it blank.")
+                if (number,values[0])==split_name(record[0]):
+                    values[0]=record[0]
+                elif number:
+                    combined=number+" - "+values[0]
+                    values[0]=combined if split_name(combined)==(number,values[0]) else f"[{number}] "+values[0]
             if values[1]:
                 cents = integer_money(values[1].replace("$","").replace(",",""))
                 values[1] = f"{cents/100:.2f}"

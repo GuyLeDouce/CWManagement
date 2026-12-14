@@ -34,6 +34,7 @@ if (weather) {
     .catch(() => {});
 }
 
+const searchWords = text => text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
 const catalogSource = document.querySelector('#catalog-source');
 if (catalogSource) {
   const catalog = JSON.parse(catalogSource.content.textContent);
@@ -43,9 +44,9 @@ if (catalogSource) {
   let current;
   const showCosts = () => {
     results.replaceChildren();
-    const terms = query.value.toLowerCase().trim().split(/\s+/);
+    const terms = searchWords(query.value);
     const matches = catalog.filter(line => {
-      const text = [line.name, line.code, line.vendor, line.tags, line.cost_type].join(' ').toLowerCase();
+      const text = [line.name, line.unit, line.code, line.vendor, line.tags, line.cost_type].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
     const count = document.createElement('p');
@@ -55,7 +56,11 @@ if (catalogSource) {
       const choose = document.createElement('button');
       choose.className = 'list-row linked';
       const price = line.price === null ? 'Review price' : '$' + (line.price / 100).toFixed(2);
-      choose.textContent = [line.name, price, line.unit, line.code, line.vendor].filter(Boolean).join(' · ');
+      for(const text of [line.number||'—',line.description,[price,line.unit,line.code,line.vendor].filter(Boolean).join(' · ')]){
+        const part=document.createElement('span');
+        part.textContent=text;
+        choose.append(part);
+      }
       choose.addEventListener('click', () => {
         for (const key of ['catalog_id','unit','price','code','cost_type','name']) {
           const input = current.querySelector('[name="lines' + (key==='name' ? '' : '_'+key) + '"]');
@@ -73,7 +78,8 @@ if (catalogSource) {
     const button = event.target.closest('[data-choose-cost]');
     if (!button) return;
     current = button.closest('.repeat-row');
-    query.value = current.querySelector('[name="lines"]').value.replace(/^\d+\w*\s*[-.]?\s*/, '');
+    const name=current.querySelector('[name="lines"]').value;
+    query.value=catalog.find(line=>line.name===name)?.description || name;
     showCosts();
     dialog.showModal();
     query.focus();
@@ -107,12 +113,53 @@ if (tasks) {
     requestAnimationFrame(numbers);
   });
 }
-document.querySelector('[data-filter-scope]')?.addEventListener('input', event => {
-  const search = event.target.value.trim().toLowerCase();
-  for (const item of document.querySelectorAll('[data-scope-item]')) {
-    item.hidden = !item.textContent.toLowerCase().includes(search);
-  }
+document.querySelectorAll('[data-filter-scope],[data-library-search]').forEach(field=>{
+  const rows=Array.from(document.querySelectorAll('[data-scope-item],[data-library-row]'),
+    row=>[row,(row.textContent+' '+(row.dataset.terms||'')).toLowerCase()]);
+  const filter=()=>{
+    const words=searchWords(field.value);
+    let visible=0;
+    for(const [row,text] of rows){
+      row.hidden=!words.every(word=>text.includes(word));
+      if(!row.hidden) visible++;
+    }
+    document.querySelectorAll('[data-library-group]').forEach(group=>{
+      group.hidden=!group.querySelector('[data-scope-item]:not([hidden]),[data-library-row]:not([hidden])');
+      group.open=!!words.length || !field.hasAttribute('data-filter-scope');
+    });
+    document.querySelectorAll('[data-type-heading]').forEach(h=>{
+      let el=h.nextElementSibling;
+      while(el?.hidden && el.hasAttribute('data-library-row')) el=el.nextElementSibling;
+      h.hidden=!el?.hasAttribute('data-library-row');
+    });
+    const empty=document.querySelector('[data-library-empty]');
+    if(empty) empty.hidden=visible>0;
+  };
+  field.addEventListener('input',filter);
 });
+const liveCatalog=document.querySelector('[data-live-catalog]');
+if(liveCatalog){
+  let timer,controller;
+  liveCatalog.addEventListener('input',()=>{
+    clearTimeout(timer);
+    controller?.abort();
+    controller=new AbortController();
+    timer=setTimeout(async()=>{
+      const url=new URL(location.href);
+      url.search=new URLSearchParams(new FormData(liveCatalog));
+      try{
+        const response=await fetch(url,{signal:controller.signal});
+        const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+        const results=doc.querySelector('#catalog-page');
+        if(!results) throw new Error();
+        document.querySelector('#catalog-page').replaceWith(results);
+        history.replaceState(null,'',url);
+      }catch(error){
+        if(error.name!=='AbortError') document.querySelector('#catalog-page').textContent='Search unavailable. Press Search to retry.';
+      }
+    },180);
+  });
+}
 
 document.querySelectorAll('[data-find]').forEach(input=>input.addEventListener('input',()=>{
   const value=input.value.toLowerCase().trim();

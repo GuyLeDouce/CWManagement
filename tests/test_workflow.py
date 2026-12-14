@@ -52,6 +52,38 @@ class PortalWorkflow(unittest.TestCase):
     def act(self, c, pid, row, name, **form):
         return self.post(c, f"/p/{pid}/r/{row}/action", {"action": name, **form})
 
+    def test_library_navigation(self):
+        from portal.library_views import split_name
+        from portal.records import save
+        self.assertEqual(split_name("0500.02 - Framing Stud"),("0500.02","Framing Stud"))
+        self.assertEqual(split_name("100 mm Pipe"),("","100 mm Pipe"))
+        owner=self.login("owner@example.test","owner-test-password")
+        rows=[["0500.02 - Framing Stud","4.20","ea","Materials","01","","Wood"]]+[[f"0600 - Door {i}","5","ea","Materials","02","",""] for i in range(55)]
+        from portal.source_data import source
+        with database(write=True) as db:
+            original=db.one("SELECT value FROM settings WHERE key='directory.catalog'")
+            save(db,"catalog",rows)
+        try:
+            path="/company/records/catalog"
+            self.assertIn('Next',owner.get(path).text)
+            self.assertIn('Previous',owner.get(path+'?page=2').text)
+            self.assertIn('0500.02',owner.get(path+'?view=codes').text)
+            for suffix in ['?q=stud+framing','?item=0500.02','?account=01']:
+                page=owner.get(path+suffix).text
+                self.assertIn('>Framing Stud</a>',page)
+                self.assertNotIn('>Door 1</a>',page)
+                self.assertIn('/catalog/0/edit',page)
+            page=owner.get(path+'/0/edit?item=0500.02').text
+            self.assertIn('name="number" value="0500.02"',page)
+            self.assertIn('name="field0" value="Framing Stud"',page)
+            self.assertEqual(owner.get('/company/template').status_code,200)
+        finally:
+            with database(write=True) as db:
+                if original:
+                    db.run("UPDATE settings SET value=? WHERE key='directory.catalog'",(original["value"],))
+                else:
+                    db.run("DELETE FROM settings WHERE key='directory.catalog'")
+
     def test_remove_scope(self):
         import re
         owner=self.login("owner@example.test","owner-test-password")
