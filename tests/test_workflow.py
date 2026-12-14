@@ -52,6 +52,18 @@ class PortalWorkflow(unittest.TestCase):
     def act(self, c, pid, row, name, **form):
         return self.post(c, f"/p/{pid}/r/{row}/action", {"action": name, **form})
 
+    def test_workbook_catalog_links(self):
+        from portal.source_data import catalog_index,parse_item
+        rows=[["09.0.1 - Primer","", "gal","Materials","","","","Lower","Room","Paint","Workbook"],
+              ["09.0.1 - Primer","0.00","gal","Materials","","","","Upper","Room","Paint","Workbook"]]
+        item=["Walls","Paint","",dict(links=[["Primer","0"],["Primer","1"],["Special",""]],
+                retained_costs={"Special":dict(code="09.0.1",price=1999,unit="ea")})]
+        lines=parse_item(item,catalog_index(rows))["lines"]
+        self.assertEqual([r["price"] for r in lines],[None,0,1999])
+        self.assertTrue(all(r["code"]=="09.0.1" for r in lines))
+        self.assertEqual(lines[2]["review"],"Review match")
+        self.assertEqual(lines[0]["quantity"],"")
+
     def test_library_navigation(self):
         from portal.library_views import split_name
         from portal.records import save

@@ -79,7 +79,7 @@ if (catalogSource) {
     if (!button) return;
     current = button.closest('.repeat-row');
     const name=current.querySelector('[name="lines"]').value;
-    query.value=catalog.find(line=>line.name===name)?.description || name;
+    query.value=catalog.find(line=>line.name===name)?.description || name.replace(/^(?:\d{3,4}|\d+(?:\.\d+)+)[a-z]*\s+(?:-\s*)?/i,'');
     showCosts();
     dialog.showModal();
     query.focus();

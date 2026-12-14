@@ -113,6 +113,10 @@ def apply_source(db,pid,author,kind,key):
         if token in seen:
             continue
         item = parse_item(raw,index)
+        from .library_views import split_name
+        for line in item["lines"]:
+            if line.get("review") and line.get("code"):
+                line["name"]=split_name(line["name"])[1]
         title = item.pop("title")
         body = item.pop("body")
         if kind=="estimate":

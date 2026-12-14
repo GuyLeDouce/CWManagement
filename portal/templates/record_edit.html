@@ -8,7 +8,7 @@
 <label>Unit<input name="lines_unit" value="{{ line.unit }}" readonly></label>
 <input type="hidden" name="lines_cost_type" value="{{ line.cost_type }}">
 <label>Unit cost<input name="lines_price" value="{{ line.price/100 if line.price is number else '' }}" placeholder="Review" readonly></label>
-<button type="button" class="btn secondary small" data-choose-cost>Catalog</button>
+<button type="button" class="btn secondary small" data-choose-cost>{{ 'Match cost' if line.review else 'Catalog' }}</button>
 <button type="button" class="text-button" data-remove-row>Remove</button></div>
 {% endmacro %}
 {% macro choice(o) %}
