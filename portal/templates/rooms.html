@@ -13,14 +13,14 @@
 <form method="post" class="stack">{{ action('grid') }}<p>Enter decimal feet, square feet and counts. The area override takes priority over length × width. Paste a rectangular block from Excel starting in any measurement cell.</p>
 <div class="table-scroll"><table id="room-grid"><thead><tr><th>Room</th>{% for k in grid %}<th>{{ measures[k] }}</th>{% endfor %}</tr></thead><tbody>
 {% for key,r in state.rooms.items() if r.floor!='General construction' %}<tr><th>{{ r.floor }} · {{ r.name }}</th>{% for k in grid %}<td><input type="number" step="any" min="0" aria-label="{{ r.name }} {{ k }}" name="{{ key }}_{{ k }}" value="{{ r.inputs.get(k,'') }}"></td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
-<button class="btn">Save measurements</button></form></details></section>{% endif %}
+<button class="btn">Save measurements &amp; update changed rooms</button></form></details></section>{% endif %}
 <details class="card rollup" {{ 'open' if not cards }}><summary>Add rooms &amp; configure standards</summary><div class="card-head"><h2>Build the project</h2><a href="{{ url_for('ofc_workspace',pid=project.id) }}">OFC readiness →</a></div>
-<p>Set quantities by floor. Enter shared work once under General construction. Review room measurements before creating costs.</p>
+<p>Set quantities by floor. Enter shared work once under General construction. Save each room or use Quick measurements to generate draft scope.</p>
 {% for floor in floors %}<details class="section-details"><summary>{{ floor }} · Add spaces</summary><form method="post" class="stack">{{ action('add') }}<input type="hidden" name="floor" value="{{ floor }}">
 {% for batch in [suggest[floor],lib.recipes|reject('in',suggest[floor])|list] %}{% if not loop.first %}<details><summary>All other room types</summary>{% endif %}
 <div class="room-counts">{% for k in batch %}<label>{{ k }}<input type="hidden" name="kind" value="{{ k }}"><input aria-label="{{ k }} quantity" name="qty_{{ k }}" type="number" min="0" max="80" placeholder="0"></label>{% endfor %}</div>{% if not loop.first %}</details>{% endif %}{% endfor %}
 <button class="btn">Add to {{ floor }}</button></form></details>{% endfor %}
-<details class="section-details"><summary>Finish standards</summary><p>Room overrides take priority, then floor standards, then whole-project standards. Review the takeoff to update draft descriptions.</p>
+<details class="section-details"><summary>Finish standards</summary><p>Room overrides take priority, then floor standards, then whole-project standards. Saving refreshes eligible draft descriptions in configured rooms.</p>
 {% for floor in ['All']+floors|list %}<details class="section-details"><summary>{{ 'Whole project' if floor=='All' else floor }}</summary><form method="post" class="stack">{{ action('standards') }}<input type="hidden" name="floor" value="{{ floor }}"><div class="cw-grid">{% for key in finishes %}<label>{{ key }}<input name="{{ key }}" value="{{ state.standards.get(floor,{}).get(key,'') }}"></label>{% endfor %}</div><button class="btn">Save standards</button></form></details>{% endfor %}</details></details>
 {% endif %}
 {% for d in drawings %}
@@ -53,7 +53,7 @@
 <details><summary>Finish overrides</summary><div class="cw-grid">{% for k in finishes %}<label>{{ k }}<input name="finish_{{ k }}" value="{{ room.overrides.get(k,'') }}" placeholder="{{ defaults[k] or 'Inherit' }}"></label>{% endfor %}</div></details>
 <details><summary>Included components · {{ room.parts|length }}</summary><p>Shower and floor heat components are conditional. Uncheck anything already in general construction or another estimate.</p>
 <div class="cw-grid">{% for n in lib.parts %}<label class="checkbox"><input type="checkbox" name="parts" value="{{ n }}" {{ 'checked' if n in room.parts }}>{{ n }}</label>{% endfor %}</div></details>
-<button class="btn">Save room parameters</button><small>Then review the room takeoff above to apply it to the estimate.</small></form></section>
+<button class="btn">Save room &amp; build scope</button><small>Creates or updates draft specs, selections and estimate lines. Published items stay locked. Removals and possible duplicate costs require review.</small></form></section>
 {% if templates %}<details class="card rollup" {{ 'open' if master }}><summary>Bring in specifications from a company template</summary>
 <form method="get" class="template-load"><input type="hidden" name="room" value="{{ rid }}"><select name="source">{% for t in templates %}<option value="{{ loop.index0 }}" {{ 'selected' if t==master }}>{{ t.name }}</option>{% endfor %}</select><button class="btn secondary">Browse scope</button></form>
 {% if master %}<form method="post" class="stack">{{ action('import') }}<input type="hidden" name="library_version" value="{{ library_version }}"><p>Copies the original cost lines, options and descriptions. Exclude equivalent generated components to avoid overlap.</p><input type="search" data-find=".room-import" placeholder="Search template items">

@@ -136,8 +136,17 @@ class PortalWorkflow(unittest.TestCase):
         fields=dict(intent="parameters",name="Guest",length="14",width="12",height="9",waste="10",
                     parts=["Floor covering","Shower tile","Acrylic shower"],shower="Tiled",shower_area="25")
         submit(path,**fields)
-        apply(path)
-        apply(path)
+        with database() as db:
+            ids={s["id"] for s in entries(db,pid,"spec")}
+            self.assertEqual(len(ids),2)
+        self.assertIn("Guest",owner.get(base+"/t/spec").text)
+        fields.update(width="11")
+        submit(path,**fields)
+        with database() as db:
+            self.assertEqual(ids,{s["id"] for s in entries(db,pid,"spec")})
+            self.assertEqual(sum(r["data"]["sell"] for r in entries(db,pid,"estimate")),84700)
+        fields.update(width="12")
+        submit(path,**fields)
         with database() as db:
             groups=entries(db,pid,"estimate")
             self.assertEqual(len(groups),2)
@@ -145,7 +154,9 @@ class PortalWorkflow(unittest.TestCase):
             self.assertEqual(floor["data"]["sell"],92400)
             self.assertIn("Oak",[r["body"] for r in entries(db,pid,"spec")])
         fields.update(shower="Acrylic",width="10")
-        submit(path,**fields)
+        review=submit(path,**fields)
+        self.assertIn("review=1",review.location)
+        self.assertIn("Remove",owner.get(review.location).text)
         apply(path)
         with database() as db:
             groups=entries(db,pid,"estimate")

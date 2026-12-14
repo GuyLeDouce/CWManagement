@@ -197,7 +197,8 @@ def plan(state,rid,lib,defaults,catalog,rows):
     for name in dict.fromkeys(chosen+list(existing)):
         old=existing.get(name)
         spec=specs.get(old["id"]) if old else None
-        if not old and any(r["data"].get("room_id")==rid and r["title"].casefold()==name.casefold() for r in scope+costs):
+        if not old and any((r["data"].get("room_id")==rid or r["id"] in room["shared"]) and
+                           r["title"].casefold()==name.casefold() for r in scope+costs):
             changes.append(dict(name=name,action="Existing scope",old=None,spec=None))
             continue
         if old and (not spec or spec["status"]!="Draft" or old["status"]!="Draft" or
@@ -230,6 +231,9 @@ def plan(state,rid,lib,defaults,catalog,rows):
                 options=[],client_notes="",trade_notes="",due="",category=part["trade"],layout_row=data["layout_row"],
                 component=name,room_id=rid,space="build")
         scope_data.update(room=label(room),room_body=body,lines=[line],allowance=data["sell"])
+        if old and data==old["data"] and scope_data==spec["data"] and body==spec["body"]:
+            changes.append(dict(name=name,action="Unchanged",old=old,spec=spec))
+            continue
         changes.append(dict(name=name,action="Update" if old else "Add",old=old,spec=spec,data=data,scope=scope_data,
                        body=body,duplicate=not old and name.casefold() in duplicates))
     return changes

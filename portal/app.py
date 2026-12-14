@@ -477,6 +477,11 @@ def module(pid, kind):
                     group["drafts"]+=int(row["status"]=="Draft")
         budget = budget_totals(db, pid) if kind == "budget" else []
     mode=request.args.get("by","")
+    if kind=="spec" and g.space=="build":
+        for r in rows:
+            r["display_room"]=r["data"].get("room") or "General construction"
+        if not mode and any(r["data"].get("room_id") for r in rows):
+            mode="room"
     return render_template("module.html",views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
@@ -2078,6 +2083,7 @@ def room_home(pid):
                 if version!=read_text("version"):
                     raise ValueError("This project changed. Review the current room list and try again.")
                 intent=read_text("intent")
+                prior={k:rooms.config_stamp(state,v) for k,v in spaces.items()}
                 if intent=="add":
                     added=[]
                     for k in request.form.getlist("kind"):
@@ -2206,13 +2212,43 @@ def room_home(pid):
                     return render_template("room_review.html",kind="rooms",project=project,preview=preview,version=version,digest=digest,rid=rid)
                 else:
                     abort(400)
+                targets=[]
+                if intent=="parameters":
+                    targets=[rid]
+                elif intent in {"standards","grid"}:
+                    targets=[k for k,r in spaces.items() if prior[k]!=rooms.config_stamp(state,r)
+                             and (intent=="grid" or r.get("applied"))]
+                if targets:
+                    catalog=source(db,"catalog")
+                    defaults=project_defaults(db,pid)
+                    added=updated=protected=pending=0
+                    for key in targets:
+                        changes=rooms.plan(state,key,lib,defaults,catalog,rows)
+                        if any(c["action"]=="Remove" or c.get("duplicate") for c in changes):
+                            pending+=1
+                            spaces[key].pop("applied",None)
+                            continue
+                        rooms.apply(db,pid,g.user["id"],changes)
+                        spaces[key]["applied"]=rooms.config_stamp(state,spaces[key])
+                        added+=sum(c["action"]=="Add" for c in changes)
+                        updated+=sum(c["action"]=="Update" for c in changes)
+                        protected+=sum(c["action"] in {"Existing scope","Protected","Override"} for c in changes)
+                    flash(f"Saved. Specs & selections · {added} created, {updated} refreshed, {protected} existing or protected items kept. Linked estimate groups updated.","success")
+                    if pending:
+                        flash(f"{pending} room(s) need review for removals or potential duplicates. Those estimates are unchanged.","error")
+                else:
+                    flash("Saved.","success")
                 rooms.store(db,pid,state)
-                flash("Saved. Review the takeoff to apply changes to draft costs.","success")
+                if targets and pending and rid:
+                    return redirect(url_for("room_home",pid=pid,room=rid,review=1))
                 return redirect(url_for("room_home",pid=pid,room=rid or None))
             except (ValueError,InvalidOperation) as error:
                 db.connection.rollback()
                 flash(str(error) if isinstance(error,ValueError) else "Check the room measurements.","error")
                 return redirect(url_for("room_home",pid=pid,room=rid or None))
+        if manage and rid and request.args.get("review")=="1":
+            preview=[(rooms.label(room),rooms.plan(state,rid,lib,project_defaults(db,pid),source(db,"catalog"),rows))]
+            return render_template("room_review.html",kind="rooms",project=project,preview=preview,version=version,digest=records.version(preview),rid=rid)
         cards={}
         for key,r in sorted(spaces.items(),key=lambda p:(rooms.FLOORS.index(p[1]["floor"]),natural(p[1]["name"]))):
             items=[s for s in specs if s["data"].get("room_id")==key or s["id"] in r["shared"]]

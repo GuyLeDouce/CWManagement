@@ -53,7 +53,9 @@
 {% endif %}{% elif kind == 'photo' %}
 <div class="media-grid">{% for row in rows %}<div class="photo-wrap" data-options>{{ options(row) }}<a class="card" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">{% if row.data.get('media','').startswith('video') %}<video muted preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}" loading="lazy">{% endif %}<strong>{{ row.title }}</strong><span class="status">{{ row.status }}</span></a></div>{% endfor %}</div>
 {% else %}
-{% set buckets = rows|groupby('data.category', default='General') if kind == 'spec' else [('',rows)] %}
+{% if kind=='spec' and g.space=='build' %}
+<nav class="spaces"><a class="{{ 'current' if mode=='room' }}" href="?by=room">By room</a><a class="{{ 'current' if mode!='room' }}" href="?by=category">By category</a>{% if may_invoice %}<a href="{{ url_for('room_home',pid=project.id) }}">Configure rooms →</a>{% endif %}</nav>{% endif %}
+{% set buckets = rows|groupby('display_room' if mode=='room' and g.space=='build' else 'data.category', default='General') if kind == 'spec' else [('',rows)] %}
 {% for category,items in buckets %}
 <section class="card collection">{% if category %}<details open><summary>{{ category }} · {{ items|length }}</summary>{% endif %}{% for row in items %}
 <div class="action-wrap record-row" data-options><a class="list-row linked record-row-inner" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">
