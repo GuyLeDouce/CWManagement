@@ -13,7 +13,7 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, r
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
-from .auth import bp, consume_rate, digest, issue_token, seed_owner, valid_email, verify_csrf
+from .auth import bp, check_configured_smtp, consume_rate, digest, issue_token, seed_owner, valid_email, verify_csrf
 from .catalog import (AUDIENCES, COMPANY, COMPANY_FIELDS, CREW, DESIGN_OUTLINE, FIELDS, FINANCE,
                       LABELS, MANAGEMENT, MILESTONES, NAV, PARTNERS, PHASES, ROLES, may_create, tabs)
 from .db import URL, database, initialize
@@ -35,6 +35,7 @@ app.config.update(MAX_CONTENT_LENGTH=26 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=1024
 app.register_blueprint(bp)
 initialize()
 seed_owner()
+check_configured_smtp(app.logger)
 
 @app.before_request
 def load_user():
@@ -78,6 +79,7 @@ def shared():
 @app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(413)
+@app.errorhandler(429)
 def page_error(error):
     return render_template("error.html", code=error.code, message=error.description), error.code
 

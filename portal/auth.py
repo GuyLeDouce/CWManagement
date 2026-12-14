@@ -7,6 +7,7 @@ import smtplib
 import ssl
 import time
 from email.message import EmailMessage
+from email.utils import parseaddr
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -52,17 +53,61 @@ def send_link(recipient, token, subject="Your Cedar Winds sign-in link"):
     message["From"] = os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER")
     message["To"] = recipient
     message.set_content("Open this link to set your Cedar Winds Portal password:\n\n" + link)
-    secure = os.getenv("SMTP_SECURE", "").lower() in {"true", "1"}
-    port = int(os.getenv("SMTP_PORT") or ("465" if secure else "587"))
+    with smtp_connection() as server:
+        server.send_message(message)
+
+def smtp_connection():
+    host = os.environ["SMTP_HOST"].strip()
+    configured = os.getenv("SMTP_SECURE", "").strip().lower()
+    port = int(os.getenv("SMTP_PORT", "").strip() or ("465" if configured in {"true", "1"} else "587"))
+    secure = configured in {"true", "1"} if configured else port == 465
     context = ssl.create_default_context()
-    server = (smtplib.SMTP_SSL(os.environ["SMTP_HOST"], port, timeout=8, context=context)
-              if secure else smtplib.SMTP(os.environ["SMTP_HOST"], port, timeout=8))
-    with server:
+    server = (smtplib.SMTP_SSL(host, port, timeout=8, context=context)
+              if secure else smtplib.SMTP(host, port, timeout=8))
+    try:
         if not secure:
             server.starttls(context=context)
-        if os.getenv("SMTP_USER"):
-            server.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
-        server.send_message(message)
+        username = os.getenv("SMTP_USER", "").strip()
+        if username:
+            server.login(username, os.getenv("SMTP_PASSWORD", ""))
+    except BaseException:
+        server.close()
+        raise
+    return server
+
+def log_smtp_failure(logger, error):
+    logger.warning(
+        "Portal SMTP failed: %s (SMTP code %s, network errno %s)",
+        type(error).__name__, getattr(error, "smtp_code", "-"), getattr(error, "errno", "-"),
+    )
+
+def check_configured_smtp(logger):
+    run = os.getenv("CEDAR_SMTP_CHECK")
+    if not run:
+        return
+    with database(write=True) as db:
+        claim = db.one("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING key",
+                       ("smtp_check:" + digest(run), "started"))
+    if not claim:
+        return
+    if not smtp_ready():
+        logger.warning("Portal SMTP check: no host or sender configured")
+        return
+    try:
+        with smtp_connection() as server:
+            sender = parseaddr(os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER"))[1]
+            recipient = os.getenv("OWNER_EMAIL", "").strip().lower()
+            if not valid_email(sender) or not valid_email(recipient):
+                logger.warning("Portal SMTP check: sender or owner address is invalid")
+                return
+            mail_status, _ = server.mail(sender)
+            recipient_status = None
+            if 200 <= mail_status < 300:
+                recipient_status, _ = server.rcpt(recipient)
+            server.rset()
+        logger.warning("Portal SMTP check: sender status %s, recipient status %s", mail_status, recipient_status)
+    except (smtplib.SMTPException, OSError, ValueError) as error:
+        log_smtp_failure(logger, error)
 
 def seed_owner():
     email = os.getenv("OWNER_EMAIL", "").strip().lower()
@@ -113,8 +158,8 @@ def access():
     if token:
         try:
             send_link(email, token)
-        except (smtplib.SMTPException, OSError, ValueError):
-            g.app_logger.warning("Unable to deliver a portal access email")
+        except (smtplib.SMTPException, OSError, ValueError) as error:
+            log_smtp_failure(g.app_logger, error)
     flash("If this address has access, Cedar Winds will send a password setup link.", "success")
     return redirect(url_for("auth.login"))
 
@@ -155,3 +200,51 @@ def verify_csrf():
     token = session.get("csrf")
     if not token or not hmac.compare_digest(token, request.form.get("_csrf", "")):
         abort(400, "Your form expired. Reload the page and try again.")
+
+
+def owner_recovery_config():
+    link_hash = os.getenv("CEDAR_OWNER_RECOVERY_HASH", "")
+    owner = os.getenv("OWNER_EMAIL", "").strip().lower()
+    try:
+        expires = int(os.getenv("CEDAR_OWNER_RECOVERY_EXPIRES", "0"))
+    except ValueError:
+        expires = 0
+    if len(link_hash) != 64 or not valid_email(owner) or expires <= int(time.time()):
+        abort(404)
+    return link_hash, owner
+
+@bp.route("/owner-setup", methods=["GET", "POST"])
+def owner_setup():
+    link_hash, email = owner_recovery_config()
+    marker = "owner_recovery:" + link_hash
+    if request.method == "GET":
+        with database() as db:
+            if db.one("SELECT key FROM settings WHERE key=?", (marker,)):
+                abort(404)
+        return render_template("owner_setup.html")
+    code, password = request.form.get("code", "").strip(), request.form.get("password", "")
+    with database(write=True) as db:
+        allowed = consume_rate(db, "owner-recovery:" + (request.remote_addr or ""), 12, 900)
+    if not allowed:
+        abort(429)
+    if len(code) > 100 or not hmac.compare_digest(digest(code), link_hash):
+        flash("That setup code is invalid or expired.", "error")
+        return render_template("owner_setup.html"), 400
+    if not 12 <= len(password) <= 256:
+        flash("Use a password between 12 and 256 characters.", "error")
+        return render_template("owner_setup.html"), 400
+    password_hash = generate_password_hash(password)
+    with database(write=True) as db:
+        account = db.one("SELECT id FROM users WHERE email=? AND role='owner' AND disabled=0", (email,))
+        if not account:
+            abort(404)
+        claimed = db.one("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING key",
+                         (marker, "used"))
+        if not claimed:
+            abort(404)
+        db.run("UPDATE users SET password=? WHERE id=?", (password_hash, account["id"]))
+        db.run("DELETE FROM tokens WHERE uid=?", (account["id"],))
+    session.clear()
+    session["uid"] = account["id"]
+    session["auth"] = digest(password_hash)
+    return redirect(url_for("portfolio"))

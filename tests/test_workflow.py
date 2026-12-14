@@ -2,6 +2,9 @@ import io
 import os
 import tempfile
 import unittest
+import hashlib
+import time
+from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 
@@ -152,6 +155,27 @@ class PortalWorkflow(unittest.TestCase):
         self.act(owner, pid, revised, "publish")
         self.assertEqual(one.get(f"/p/{pid}/r/{index}/download").status_code, 404)
         self.assertEqual(one.get(f"/p/{pid}/r/{design}/drawings/{index}").data, b"%PDF-minimal")
+
+    def test_single_use_owner_setup(self):
+        client = app.test_client()
+        code = "single-use-test-code"
+        config = {"CEDAR_OWNER_RECOVERY_HASH": hashlib.sha256(code.encode()).hexdigest(),
+                  "CEDAR_OWNER_RECOVERY_EXPIRES": str(int(time.time()) + 300)}
+        with patch.dict(os.environ, config):
+            self.assertEqual(client.get("/owner-setup").status_code, 200)
+            password = "one-time-test-password"
+            self.post(client, "/owner-setup", {"code": "incorrect", "password": password}, expected=400)
+            result = self.post(client, "/owner-setup", {"code": code, "password": password})
+            self.assertEqual(result.location, "/")
+            self.assertEqual(client.get("/").status_code, 200)
+            replay = app.test_client()
+            self.assertEqual(replay.get("/owner-setup").status_code, 404)
+            self.post(replay, "/owner-setup", {"code": code, "password": "other-password-test"}, expected=404)
+        self.login("owner@example.test", password)
+        with database(write=True) as db:
+            from werkzeug.security import generate_password_hash
+            db.run("UPDATE users SET password=? WHERE email=?",
+                   (generate_password_hash("owner-test-password"), "owner@example.test"))
 
     def test_website_intake(self):
         client = app.test_client()
