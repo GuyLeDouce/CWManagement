@@ -1,0 +1,979 @@
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
+                   send_file, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.utils import secure_filename
+
+from .auth import bp, consume_rate, digest, issue_token, seed_owner, valid_email, verify_csrf
+from .catalog import (AUDIENCES, COMPANY, COMPANY_FIELDS, CREW, DESIGN_OUTLINE, FIELDS, FINANCE,
+                      LABELS, MANAGEMENT, MILESTONES, NAV, PARTNERS, PHASES, ROLES, may_create, tabs)
+from .db import URL, database, initialize
+from .domain import (create_draw_schedule, draft_invoice, entries, entry, finance_view, insert,
+                     integer_money, milestone_amounts, money, now, prorate, uid, update, visible)
+from .pdf_export import proposal_pdf
+from .weather import latest_observation
+
+app = Flask(__name__)
+app.secret_key = os.getenv("APP_SECRET") or os.getenv("SECRET_KEY") or secrets.token_hex(32)
+PRODUCTION = bool(os.getenv("RAILWAY_ENVIRONMENT_ID") or os.getenv("CEDAR_PRODUCTION"))
+if PRODUCTION and (not URL or not (os.getenv("APP_SECRET") or os.getenv("SECRET_KEY"))):
+    raise RuntimeError("The production portal requires DATABASE_URL and APP_SECRET.")
+if PRODUCTION:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.config.update(MAX_CONTENT_LENGTH=26 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=1024 * 1024,
+                  SESSION_COOKIE_SECURE=PRODUCTION, SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=43200)
+app.register_blueprint(bp)
+initialize()
+seed_owner()
+
+@app.before_request
+def load_user():
+    if request.endpoint in {"static", "health", "website_lead"}:
+        return
+    g.app_logger = app.logger
+    g.user = None
+    if request.method == "POST":
+        verify_csrf()
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_urlsafe(32)
+        session.permanent = True
+    if session.get("uid"):
+        with database() as db:
+            account = db.one("SELECT id,email,name,role,password FROM users WHERE id=? AND disabled=0", (session["uid"],))
+            if account and account["password"] and hmac.compare_digest(digest(account.pop("password")), session.get("auth", "")):
+                g.user = account
+    if not g.user and not (request.blueprint == "auth" or request.endpoint == "help_page"):
+        return redirect(url_for("auth.login"))
+
+@app.after_request
+def headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
+        "media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    )
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+@app.context_processor
+def shared():
+    return {"labels": LABELS, "roles": ROLES, "nav": NAV, "role_tabs": tabs, "money": money,
+            "milestones": MILESTONES, "csrf": session.get("csrf"), "audiences": AUDIENCES,
+            "is_management": bool(g.get("user") and g.user["role"] in MANAGEMENT)}
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(413)
+def page_error(error):
+    return render_template("error.html", code=error.code, message=error.description), error.code
+
+@app.get("/api/health")
+def health():
+    with database() as db:
+        db.one("SELECT COUNT(*) AS total FROM projects")
+    return jsonify(status="ok", service="cedar-winds-portal")
+
+def project_access(db, project_id):
+    project = db.one("SELECT * FROM projects WHERE id=?", (project_id,))
+    if not project:
+        abort(404)
+    if g.user["role"] not in {"owner", "operations"} and not db.one(
+        "SELECT uid FROM members WHERE project=? AND uid=?", (project_id, g.user["id"])
+    ):
+        abort(404)
+    return project
+
+def people(db, project_id):
+    return db.all("SELECT u.id,u.name,u.role FROM users u JOIN members m ON m.uid=u.id "
+                  "WHERE m.project=? AND u.disabled=0 ORDER BY u.name", (project_id,))
+
+def require_role(allowed):
+    if g.user["role"] not in allowed:
+        abort(403)
+
+def read_text(key, limit=12000):
+    return request.form.get(key, "").strip()[:limit]
+
+def read_title(key="title"):
+    value = read_text(key, 180)
+    if not value:
+        raise ValueError("Enter a title or name.")
+    return value
+
+def validated_date(value):
+    if value:
+        date.fromisoformat(value)
+    return value
+
+def fields_for(kind):
+    return FIELDS.get(kind, COMPANY_FIELDS.get(kind, []))
+
+def select_rows(db, kind, project, values):
+    reference = kind.removesuffix("_multi")
+    result = {row["id"]: row for row in entries(db, project, reference)}
+    if any(value not in result for value in values):
+        raise ValueError("Select records from this project.")
+    return values
+
+def read_list(key, mode):
+    raw = request.form.getlist(key)
+    if len(raw) > 150:
+        raise ValueError("A record can have up to 150 rows.")
+    data = []
+    for number, value in enumerate(raw):
+        name = value.strip()[:180]
+        if not name:
+            continue
+        if mode == "lines":
+            quantities = request.form.getlist(key + "_quantity")
+            rates = request.form.getlist(key + "_price")
+            quantity = read_decimal(quantities[number] if number < len(quantities) else "1")
+            price = integer_money(rates[number] if number < len(rates) else 0)
+            data.append({"name": name, "quantity": str(quantity), "price": price,
+                         "total": int((quantity * price).quantize(Decimal(1), rounding="ROUND_HALF_UP"))})
+        else:
+            prices = request.form.getlist(key + "_price")
+            texts = request.form.getlist(key + "_description")
+            options = request.form.getlist(key + "_cost")
+            value = prices[number] if number < len(prices) else ""
+            cost_lines = []
+            for line in (options[number].splitlines() if number < len(options) else [])[:150]:
+                label, separator, amount = line.rpartition("|")
+                if not separator or not label.strip():
+                    raise ValueError("Option cost lines use one label | amount per line.")
+                cost_lines.append({"name": label.strip()[:180], "total": integer_money(amount.strip())})
+            data.append({"name": name, "price": integer_money(value) if value else None,
+                         "description": texts[number][:3000] if number < len(texts) else "",
+                         "cost_lines": cost_lines})
+    return data
+
+def read_decimal(raw):
+    try:
+        qty = Decimal(raw or "1")
+        if not qty.is_finite() or qty < 0 or qty > 1_000_000:
+            raise ValueError
+        return qty.quantize(Decimal("0.0001")).normalize()
+    except (InvalidOperation, ValueError):
+        raise ValueError("Enter a valid quantity.")
+
+def read_fields(db, kind, project, old=None):
+    payload = dict(old or {})
+    for key, label, mode, options in fields_for(kind):
+        value = read_text(key)
+        if mode in {"money", "percent"}:
+            value = integer_money(value)
+            if mode == "percent" and not 0 <= value <= 10000:
+                raise ValueError(f"{label} must be between 0 and 100.")
+        elif mode == "integer":
+            value = int(value or (1 if key == "signatures" else 0))
+            if not 0 <= value <= 100_000:
+                raise ValueError(f"Enter a valid value for {label}.")
+        elif mode in {"lines", "options"}:
+            value = read_list(key, mode)
+        elif mode in {"date", "datetime-local"}:
+            if mode == "date":
+                validated_date(value)
+        elif mode == "select":
+            if value not in options:
+                raise ValueError(f"Choose {label.lower()}.")
+        elif mode in {"spec", "bid", "po", "estimate_multi", "spec_multi", "schedule_multi"}:
+            valid = select_rows(db, mode, project, [v for v in request.form.getlist(key) if v])
+            value = valid if mode.endswith("_multi") else (valid[0] if valid else "")
+        elif mode == "milestone" and value not in {"", *(str(i) for i in range(len(MILESTONES)))}:
+            raise ValueError("Choose a valid milestone.")
+        payload[key] = value
+    if kind == "estimate":
+        base = sum(x["total"] for x in payload["lines"])
+        rate = payload["rate"]
+        if payload["pricing"] == "Margin" and rate == 10000:
+            raise ValueError("Margin must be below 100%.")
+        payload["cost"] = base
+        payload["sell"] = (int((Decimal(base) * 10_000 / (10_000 - rate)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
+                           if payload["pricing"] == "Margin" else base + prorate(base, rate))
+    if kind == "change":
+        subtotal = payload["estimate_amount"]
+        payload["total"] = subtotal + prorate(subtotal, payload["tax"])
+    return payload
+
+def set_record_visibility(db, project, kind):
+    role = g.user["role"]
+    partner = read_text("partner", 80)
+    if partner and not any(member["id"] == partner for member in people(db, project)):
+        raise ValueError("Choose someone assigned to this project.")
+    if role == "client":
+        return ("client", partner if kind == "todo" else None)
+    if role in CREW | PARTNERS:
+        return "internal", None
+    audience = read_text("audience")
+    if kind in {"estimate", "bill", "inventory"}:
+        audience = "management"
+    if kind in {"proposal", "change", "warranty"}:
+        audience = "client"
+    if kind in {"bid", "po"}:
+        audience = "assigned"
+    if audience not in AUDIENCES:
+        audience = "internal"
+    if audience == "assigned" and not partner:
+        raise ValueError("Select the partner who will receive this item.")
+    return audience, partner
+
+def item_options(db, project, kind):
+    refs = {field[2].removesuffix("_multi") for field in fields_for(kind)} & {"spec", "schedule", "estimate", "bid", "po"}
+    result = {ref: [{"id": row["id"], "title": row["title"]} for row in entries(db, project, ref)
+                    if visible(row, g.user)] for ref in refs}
+    return result
+
+@app.get("/")
+def portfolio():
+    with database() as db:
+        if g.user["role"] in {"owner", "operations"}:
+            projects = db.all("SELECT * FROM projects ORDER BY created DESC")
+        else:
+            projects = db.all("SELECT p.* FROM projects p JOIN members m ON m.project=p.id "
+                              "WHERE m.uid=? ORDER BY p.created DESC", (g.user["id"],))
+        leads = entries(db, kind="lead") if g.user["role"] in COMPANY else []
+        templates = entries(db, kind="template") if g.user["role"] in COMPANY else []
+    return render_template("portfolio.html", projects=projects, leads=leads, templates=templates,
+                           may_create_project=g.user["role"] in COMPANY, phases=PHASES)
+
+def new_project(db, name, address, due, closeout, template=None):
+    identifier = uid()
+    if closeout < 0:
+        raise ValueError("The move-in amount must be zero or higher.")
+    db.run("INSERT INTO projects(id,name,address,phase,due,closeout,created) VALUES(?,?,?,?,?,?,?)",
+           (identifier, name, address, "Design", due, closeout, now()))
+    db.run("INSERT INTO members VALUES(?,?)", (identifier, g.user["id"]))
+    create_draw_schedule(db, identifier, g.user["id"])
+    if template:
+        for task in template["data"].get("tasks", "").splitlines():
+            if task.strip():
+                insert(db, identifier, "schedule", task.strip()[:180], g.user["id"])
+    return identifier
+
+@app.post("/projects")
+def create_project():
+    require_role(COMPANY)
+    try:
+        with database(write=True) as db:
+            template = entry(db, read_text("template")) if read_text("template") else None
+            if template and (template["kind"] != "template" or template["data"].get("template_type") != "Project"):
+                abort(400)
+            pid = new_project(db, read_title("name"), read_text("address", 350), validated_date(read_text("due")),
+                              integer_money(read_text("closeout") or 10000), template)
+        return redirect(url_for("project_home", pid=pid))
+    except ValueError as error:
+        flash(str(error), "error")
+        return redirect(url_for("portfolio"))
+
+def allowed_entry(db, pid, identifier):
+    row = entry(db, identifier, pid)
+    if not visible(row, g.user):
+        abort(404)
+    if row["parent"] and row["kind"] in {"file", "photo"}:
+        linked = entry(db, row["parent"], pid)
+        if not visible(linked, g.user):
+            abort(404)
+    return row
+
+@app.get("/p/<pid>")
+def project_home(pid):
+    with database() as db:
+        project = project_access(db, pid)
+        role = g.user["role"]
+        rows = [row for row in entries(db, pid) if visible(row, g.user)]
+        schedule = sorted((row for row in rows if row["kind"] == "schedule" and row["status"] in {"Published", "Complete"}),
+                          key=lambda row: (row["data"].get("start") or "9999", row["data"].get("milestone") or "9"))
+        actions = [row for row in rows if row["kind"] in {"proposal", "change", "todo", "spec"}
+                   and row["status"] in {"Issued", "Open", "Requested", "Published"}
+                   and (row["kind"] != "spec" or row["data"].get("type") == "Selection")]
+        updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
+        photos = [row for row in rows if row["kind"] == "photo"][:4]
+        finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
+        settings = settings_values(db)
+    return render_template("home.html", project=project, finance=finances, schedule=schedule,
+                           actions=actions[:8], updates=updates, photos=photos,
+                           may_authorize=role in settings["construction_roles"],
+                           early_due=bool(project["due"] and project["due"] <= now()[:10] and not project["construction_authorized"]))
+
+@app.route("/p/<pid>/manage", methods=["GET", "POST"])
+def manage_project(pid):
+    require_role({"owner", "operations", "pm", "admin"})
+    with database(write=request.method == "POST") as db:
+        project = project_access(db, pid)
+        if request.method == "POST":
+            db.lock(pid)
+            project = project_access(db, pid)
+            try:
+                if read_text("intent") == "member":
+                    user_id = read_text("user")
+                    if not db.one("SELECT id FROM users WHERE id=? AND disabled=0", (user_id,)):
+                        raise ValueError("Choose an active account.")
+                    db.run("INSERT INTO members VALUES(?,?) ON CONFLICT DO NOTHING", (pid, user_id))
+                elif read_text("intent") == "remove":
+                    db.run("DELETE FROM members WHERE project=? AND uid=?", (pid, read_text("user")))
+                else:
+                    phase = read_text("phase")
+                    closeout = integer_money(read_text("closeout"))
+                    if phase not in PHASES or closeout < 0:
+                        raise ValueError("Choose a valid phase and move-in amount.")
+                    if phase in PHASES[2:] and not project["construction_authorized"]:
+                        raise ValueError("Authorize construction from the project overview first.")
+                    if finance_view(db, pid)[0] and closeout != project["closeout"]:
+                        raise ValueError("The move-in amount is locked by the acknowledged OFC.")
+                    latitude, longitude = read_text("latitude"), read_text("longitude")
+                    if latitude or longitude:
+                        lat, lon = float(latitude), float(longitude)
+                        if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+                            raise ValueError("Enter valid project coordinates.")
+                        db.run("INSERT INTO project_locations VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET "
+                               "latitude=excluded.latitude,longitude=excluded.longitude", (pid, lat, lon))
+                    else:
+                        db.run("DELETE FROM project_locations WHERE project=?", (pid,))
+                    db.run("UPDATE projects SET name=?,address=?,phase=?,due=?,closeout=? WHERE id=?",
+                           (read_title("name"), read_text("address", 350), phase, validated_date(read_text("due")), closeout, pid))
+                flash("Project saved.", "success")
+            except ValueError as error:
+                flash(str(error), "error")
+            return redirect(url_for("manage_project", pid=pid))
+        members = people(db, pid)
+        accounts = db.all("SELECT id,name,role FROM users WHERE disabled=0 ORDER BY name")
+        location = db.one("SELECT * FROM project_locations WHERE project=?", (pid,)) or {}
+    return render_template("manage.html", project=project, members=members, accounts=accounts, phases=PHASES, location=location)
+
+@app.post("/p/<pid>/authorize")
+def authorize(pid):
+    with database(write=True) as db:
+        project_access(db, pid)
+        db.lock(pid)
+        require_role(settings_values(db)["construction_roles"])
+        if not finance_view(db, pid)[0]:
+            flash("Acknowledge the OFC before authorizing construction.", "error")
+        else:
+            db.run("UPDATE projects SET construction_authorized=?,authorized_by=?,phase=? "
+                   "WHERE id=? AND construction_authorized IS NULL", (now(), g.user["id"], "Construction", pid))
+    return redirect(url_for("project_home", pid=pid))
+
+def settings_values(db):
+    saved = db.one("SELECT value FROM settings WHERE key='portal'")
+    return json.loads(saved["value"]) if saved else {"construction_roles": ["owner", "operations", "pm"]}
+
+@app.get("/p/<pid>/t/<kind>")
+def module(pid, kind):
+    if kind not in tabs(g.user["role"]):
+        abort(404)
+    with database() as db:
+        project = project_access(db, pid)
+        rows = [row for row in entries(db, pid, kind) if visible(row, g.user)]
+        rows = [row for row in rows if not row["parent"] or kind not in {"file", "photo"}
+                or visible(entry(db, row["parent"], pid), g.user)]
+        if kind == "schedule":
+            rows.sort(key=lambda row: (row["data"].get("start") or "9999", row["data"].get("milestone") or "9"))
+        elif kind == "spec":
+            rows.sort(key=lambda row: (row["data"].get("category") or "General", row["title"]))
+        finance = finance_view(db, pid)[1] if kind in {"finance", "budget", "invoice"} else None
+        budget = budget_totals(db, pid) if kind == "budget" else []
+    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget,
+                           may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
+
+def budget_totals(db, pid):
+    totals = defaultdict(lambda: {"original": 0, "changes": 0, "open": 0, "actual": 0, "committed": 0})
+    baseline, _ = finance_view(db, pid)
+    if baseline:
+        for group in baseline["data"]["snapshot"].get("budget_groups", []):
+            totals[group["category"]]["original"] += group["cost"]
+    orders = {}
+    matches = defaultdict(int)
+    for row in entries(db, pid):
+        data = row["data"]
+        category = data.get("category") or "Unallocated"
+        if row["kind"] == "change" and row["status"] == "Accepted":
+            totals[category]["changes"] += data["total"]
+        if row["kind"] == "po" and row["status"] in {"Issued", "Acknowledged", "Delivered"}:
+            orders[row["id"]] = (category, data["amount"])
+            totals[category]["committed"] += data["amount"]
+        if row["kind"] == "bill" and row["status"] == "Posted":
+            totals[category]["actual"] += data["amount"]
+            if data.get("po_id"):
+                matches[data["po_id"]] += data["amount"]
+    for identifier, (category, value) in orders.items():
+        totals[category]["open"] += max(0, value - matches[identifier])
+    return sorted(totals.items())
+
+ASSET_TYPES = {
+    ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".docx": "application/octet-stream", ".xlsx": "application/octet-stream",
+}
+
+def store_asset(db, identifier, uploaded, kind):
+    filename = secure_filename(uploaded.filename)
+    extension = os.path.splitext(filename)[1].lower()
+    mime = ASSET_TYPES.get(extension)
+    if not mime or (kind == "photo" and not mime.startswith(("image/", "video/"))):
+        raise ValueError("Choose a supported PDF, Office document, image, or video for this section.")
+    content = uploaded.read(25 * 1024 * 1024 + 1)
+    if not content or len(content) > 25 * 1024 * 1024:
+        raise ValueError("Files must be between 1 byte and 25 MB.")
+    signatures = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8",
+                  ".jpeg": b"\xff\xd8", ".docx": b"PK", ".xlsx": b"PK", ".webm": b"\x1a\x45\xdf\xa3"}
+    if extension in signatures and not content.startswith(signatures[extension]):
+        raise ValueError("The file content does not match its extension.")
+    if extension == ".webp" and not (content.startswith(b"RIFF") and content[8:12] == b"WEBP"):
+        raise ValueError("Invalid WebP file.")
+    if extension in {".mp4", ".mov"} and content[4:8] not in {b"ftyp", b"moov", b"mdat", b"wide"}:
+        raise ValueError("Invalid video file.")
+    db.run("INSERT INTO assets VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+           "filename=excluded.filename,mime=excluded.mime,content=excluded.content", (identifier, filename, mime, content))
+
+def schedule_checks(db, project, data, identifier=None):
+    if data.get("finish") and data.get("start") and data["finish"] < data["start"]:
+        raise ValueError("Finish must be on or after the start date.")
+    records = {r["id"]: r for r in entries(db, project, "schedule")}
+    if data.get("milestone") and any(
+        r["id"] != identifier and r["data"].get("milestone") == data["milestone"] for r in records.values()
+    ):
+        raise ValueError("That draw already has a schedule milestone.")
+    pending = list(data.get("predecessors", []))
+    seen = set()
+    while pending:
+        other = pending.pop()
+        if other == identifier:
+            raise ValueError("A schedule dependency cannot loop back to this item.")
+        if other not in seen and other in records:
+            seen.add(other)
+            pending.extend(records[other]["data"].get("predecessors", []))
+
+@app.route("/p/<pid>/t/<kind>/new", methods=["GET", "POST"])
+@app.route("/p/<pid>/r/<identifier>/edit", methods=["GET", "POST"])
+def form_record(pid, kind=None, identifier=None):
+    link_record = request.args.get("parent") or read_text("parent")
+    role = g.user["role"]
+    try:
+        with database(write=request.method == "POST") as db:
+            project = project_access(db, pid)
+            if request.method == "POST":
+                db.lock(pid)
+            row = entry(db, identifier, pid) if identifier else None
+            if row:
+                kind = row["kind"]
+                if role not in MANAGEMENT or kind not in tabs(role):
+                    abort(403)
+                can_edit = can_edit_record(row)
+                if not can_edit:
+                    raise ValueError("This record is locked. Create a new revision or use its available actions.")
+            if not may_create(role, kind):
+                abort(403)
+            parent = allowed_entry(db, pid, link_record) if link_record else None
+            if parent and kind not in {"file", "photo"}:
+                abort(400)
+            if request.method == "POST":
+                title = read_title()
+                body = read_text("body")
+                payload = read_fields(db, kind, pid, row["data"] if row else None)
+                audience, partner = set_record_visibility(db, pid, kind)
+                if kind == "schedule":
+                    schedule_checks(db, pid, payload, identifier)
+                if kind == "change" and payload.get("spec_id"):
+                    linked = allowed_entry(db, pid, payload["spec_id"])
+                    if linked["kind"] != "spec":
+                        abort(400)
+                if kind == "change" and role == "client":
+                    payload = {"source": "Client Requests", "total": 0}
+                if kind == "message" and role in PARTNERS | CREW:
+                    payload["from_role"] = role
+                if kind == "log" and role not in MANAGEMENT:
+                    audience = "internal"
+                if row:
+                    row["data"] = payload
+                    update(db, row, title=title, body=body, audience=audience, partner=partner or "")
+                else:
+                    status = "Draft"
+                    if kind in {"message", "todo", "warranty"}:
+                        status = "Open"
+                    if kind == "change" and role == "client":
+                        status = "Requested"
+                    if role not in MANAGEMENT and kind in {"log", "photo", "inventory"}:
+                        status = "Published"
+                    identifier = insert(db, pid, kind, title, g.user["id"], status=status, audience=audience,
+                                        partner=partner, parent=link_record or None, body=body, data=payload)
+                upload = request.files.get("upload")
+                if kind in {"file", "photo", "plan"}:
+                    if upload and upload.filename:
+                        store_asset(db, identifier, upload, kind)
+                        if kind == "photo":
+                            media = entry(db, identifier, pid)
+                            media["data"]["media"] = ASSET_TYPES[os.path.splitext(secure_filename(upload.filename))[1].lower()]
+                            update(db, media)
+                    elif not row:
+                        raise ValueError("Choose a file to upload.")
+                flash("Saved.", "success")
+                return redirect(url_for("detail", pid=pid, identifier=identifier))
+            default = {"fee": 150000, "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
+            if kind == "change":
+                default = {"tax": 1300}
+    except ValueError as error:
+        flash(str(error), "error")
+        if request.method == "POST":
+            if row:
+                return redirect(url_for("form_record", pid=pid, identifier=identifier))
+            return redirect(url_for("form_record", pid=pid, kind=kind, parent=link_record))
+        return redirect(url_for("detail", pid=pid, identifier=identifier))
+    with database() as db:
+        members = people(db, pid)
+        options = item_options(db, pid, kind)
+    if role == "client" and kind == "todo":
+        members = [member for member in members if member["id"] == g.user["id"] or member["role"] in MANAGEMENT]
+    if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
+        members = []
+    form_fields = [] if role == "client" and kind == "change" else fields_for(kind)
+    return render_template("form.html", project=project, row=row, kind=kind, fields=form_fields,
+                           options=options, members=members, default=default, parent=parent)
+
+def can_edit_record(row):
+    return row["status"] in {"Draft", "Requested"} or (
+        row["kind"] in {"todo", "warranty", "message", "inventory", "log", "schedule"} and row["status"] != "Complete"
+    )
+
+@app.get("/p/<pid>/r/<identifier>")
+def detail(pid, identifier):
+    with database() as db:
+        project = project_access(db, pid)
+        row = allowed_entry(db, pid, identifier)
+        children = [child for child in entries(db, pid) if child["parent"] == identifier and visible(child, g.user)]
+        actor = db.one("SELECT name FROM users WHERE id=?", (row["author"],))
+        assigned = db.one("SELECT name FROM users WHERE id=?", (row["partner"],)) if row["partner"] else None
+        related = []
+        if row["kind"] == "spec":
+            related = [change for change in entries(db, pid, "change")
+                       if change["data"].get("spec_id") == identifier and visible(change, g.user)]
+        partners = people(db, pid) if g.user["role"] in MANAGEMENT else []
+    return render_template("detail.html", project=project, row=row, children=children, related=related,
+                           author=actor["name"] if actor else "Website", assigned=assigned,
+                           actions=actions_for(row), can_edit=g.user["role"] in MANAGEMENT and can_edit_record(row),
+                           may_comment=row["kind"] in {"spec", "plan", "schedule", "message", "bid", "po", "warranty"},
+                           partners=partners)
+
+@app.get("/p/<pid>/r/<identifier>/download")
+def download(pid, identifier):
+    with database() as db:
+        project = project_access(db, pid)
+        row = allowed_entry(db, pid, identifier)
+        if row["kind"] == "proposal" and row["data"].get("snapshot"):
+            return send_file(proposal_pdf(row, project), mimetype="application/pdf", as_attachment=True,
+                             download_name=secure_filename(row["title"]) + ".pdf")
+        asset = db.one("SELECT * FROM assets WHERE id=?", (identifier,))
+        if not asset:
+            abort(404)
+    inline = request.args.get("inline") == "1" and asset["mime"].startswith(("image/", "video/"))
+    return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=not inline,
+                     download_name=asset["filename"], conditional=True)
+
+def issue_proposal(db, project, row):
+    data = row["data"]
+    is_ofc = data["type"] == "Opinion of Forecasted Costs"
+    eligible = len([person for person in people(db, project["id"]) if person["role"] == "client"])
+    if not 1 <= data["signatures"] <= eligible:
+        raise ValueError("Assign enough client accounts for the required signatures before issuing.")
+    proposal_rows = entries(db, project["id"], "proposal")
+    if is_ofc and any(r["status"] in {"Issued", "Acknowledged"} and
+                      r["data"].get("type") == data["type"] and r["id"] != row["id"]
+                      for r in proposal_rows):
+        raise ValueError("Void the earlier draft issue or use Client Requests if the OFC is already acknowledged.")
+    raw_specs = [entry(db, ref, project["id"]) for ref in data.get("spec_ids", [])] if is_ofc else []
+    specs = []
+    for item in raw_specs:
+        item_data = item["data"]
+        specs.append({"title": item["title"], "body": item["body"], "category": item_data.get("category"),
+                      "room": item_data.get("room"), "type": item_data.get("type"), "due": item_data.get("due"),
+                      "notes": item_data.get("client_notes"), "allowance": item_data.get("allowance", 0),
+                      "options": [{key: option.get(key) for key in ("name", "price", "description")}
+                                  for option in item_data.get("options", [])]})
+    groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])] if is_ofc else []
+    if is_ofc and not groups:
+        raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
+    subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else data["fee"]
+    if subtotal < 0:
+        raise ValueError("The proposal subtotal must be zero or higher.")
+    tax = prorate(subtotal, data["tax"])
+    total = subtotal + tax
+    draws = [{"label": item[0], "amount": amount} for item, amount in zip(
+        MILESTONES, milestone_amounts(total, project["closeout"]))] if is_ofc else []
+    if is_ofc and sum(item["allowance"] for item in specs) > subtotal:
+        raise ValueError("The allowances included in scope exceed the OFC subtotal.")
+    snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
+    snapshot.update(project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
+                    specs=specs, subtotal=subtotal, tax=tax, total=total, tax_rate=data["tax"],
+                    closeout=project["closeout"], draws=draws,
+                    budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
+                                   for r in groups])
+    data["snapshot"] = snapshot
+
+def actions_for(row):
+    role, kind, status = g.user["role"], row["kind"], row["status"]
+    data = row["data"]
+    actions = {}
+    if role in MANAGEMENT:
+        if status in {"Draft", "Requested"} and kind in {"proposal", "change", "bid", "po"}:
+            actions["issue"] = "Issue"
+        if status == "Draft" and kind in {"spec", "schedule", "log", "file", "photo", "plan"}:
+            actions["publish"] = "Publish"
+        if kind in {"proposal", "change", "bid", "po"} and status in {"Issued", "Acknowledged"} and not (
+            kind == "proposal" and status == "Acknowledged"
+        ):
+            actions["void"] = "Void"
+        if kind == "proposal" and status in {"Issued", "Voided", "Signed"} or (kind == "spec" and status in {"Published","Released"}):
+            actions["revision"] = "Copy to new draft"
+        if kind in {"schedule", "todo", "warranty"} and status in {"Published", "Open"}:
+            actions["complete"] = "Mark complete"
+        if kind == "spec" and status in {"Published", "Selected"} and data.get("options"):
+            actions["choose"] = "Record client selection"
+        if kind == "spec" and status in {"Selected", "Published"}:
+            actions["release"] = "Release for ordering or work"
+        if kind == "bill" and status == "Draft" and role in FINANCE:
+            actions["post"] = "Mark posted"
+        if kind == "po" and status == "Acknowledged":
+            actions["deliver"] = "Mark delivered"
+        if kind == "plan" and status == "Published":
+            actions["supersede"] = "Supersede revision"
+        if kind == "bid" and status == "Issued":
+            actions["award"] = "Award bid"
+    if role == "client":
+        if kind == "proposal" and status == "Issued" and not any(
+            x["id"] == g.user["id"] for x in data.get("signed", [])
+        ):
+            actions["sign"] = "Acknowledge OFC" if data["type"] == "Opinion of Forecasted Costs" else "Sign proposal"
+        if kind == "change" and status == "Issued" and row["audience"] == "client":
+            actions["accept"] = "Accept Client Request"
+        if kind == "spec" and status == "Published" and data.get("options"):
+            actions["choose"] = "Confirm selection"
+    if kind == "todo" and status == "Open" and g.user["id"] in {row["author"], row["partner"]}:
+        actions["complete"] = "Mark complete"
+    if role in PARTNERS and row["partner"] == g.user["id"]:
+        if kind == "bid" and status == "Issued":
+            actions["quote"] = "Submit quote"
+        if kind == "po" and status == "Issued":
+            actions["acknowledge"] = "Acknowledge order"
+    return actions
+
+def sign_proposal(db, project, row):
+    signed = row["data"].setdefault("signed", [])
+    snapshot = row["data"]["snapshot"]
+    if snapshot.get("due") and snapshot["due"] < now()[:10]:
+        raise ValueError("The response deadline passed. Ask Cedar Winds to send you a new proposal.")
+    signed.append({"id": g.user["id"], "name": g.user["name"], "at": now()})
+    if len(signed) < snapshot["signatures"]:
+        return "Issued"
+    row["data"]["accepted_at"] = now()
+    if snapshot["type"] == "Opinion of Forecasted Costs":
+        db.run("UPDATE projects SET phase=? WHERE id=? AND phase=?", ("Pre-construction", project["id"], "Design"))
+        for item in entries(db, project["id"], "schedule"):
+            if item["data"].get("milestone") == "0":
+                update(db, item, status="Complete")
+        for identifier in row["data"].get("spec_ids", []):
+            spec = entry(db, identifier, project["id"])
+            if spec["status"] == "Draft":
+                update(db, spec, status="Published")
+        return "Acknowledged"
+    return "Signed"
+
+def act_record(db, project, row, action):
+    data = row["data"]
+    pid = project["id"]
+    if action == "issue":
+        if row["kind"] == "proposal":
+            issue_proposal(db, project, row)
+        return "Issued"
+    if action == "publish":
+        if row["kind"] == "plan" and data.get("sheet"):
+            for other in entries(db, pid, "plan"):
+                if other["id"] != row["id"] and other["status"] == "Published" and other["data"].get("sheet") == data["sheet"]:
+                    update(db, other, status="Superseded")
+        return "Published"
+    if action == "sign":
+        if read_text("confirm_signature") != "yes":
+            raise ValueError("Confirm that you intend to sign this proposal.")
+        return sign_proposal(db, project, row)
+    if action == "accept":
+        data["accepted_at"] = now()
+        data["accepted_by"] = g.user["id"]
+        data["accepted_name"] = g.user["name"]
+        return "Accepted"
+    if action == "choose":
+        index = int(read_text("option") or "-1")
+        choices = data.get("options", [])
+        if not 0 <= index < len(choices):
+            raise ValueError("Choose a published selection option.")
+        data["choice"] = index
+        data["chosen_at"] = now()
+        data["chosen_by"] = g.user["name"]
+        data["on_behalf"] = g.user["role"] in MANAGEMENT
+        data["needs_approval"] = choices[index].get("price") is None or choices[index]["price"] != data["allowance"]
+        return "Selected"
+    if action == "release":
+        if data.get("options") and row["status"] != "Selected":
+            raise ValueError("Confirm a selection before releasing this item.")
+        if data.get("needs_approval") and not any(
+            change["data"].get("spec_id") == row["id"] and change["status"] == "Accepted"
+            and change["data"].get("accepted_at", "") >= data.get("chosen_at", "")
+            for change in entries(db, pid, "change")
+        ):
+            raise ValueError("An accepted Client Request is required for this price adjustment.")
+        data["released_at"] = now()
+        data["released_by"] = g.user["name"]
+        return "Released"
+    if action == "complete" and row["kind"] == "schedule":
+        if data.get("milestone") == "1" and not project["construction_authorized"]:
+            raise ValueError("Management must authorize construction first.")
+        for identifier in data.get("predecessors", []):
+            if entry(db, identifier, pid)["status"] != "Complete":
+                raise ValueError("Complete predecessor tasks first.")
+        data["completed_at"] = now()
+    if action == "quote":
+        amount = integer_money(read_text("quote_amount"))
+        if amount <= 0:
+            raise ValueError("Enter a positive quote amount.")
+        data.setdefault("quotes", []).append({"amount": amount, "notes": read_text("quote_notes"),
+                                              "from": g.user["name"], "at": now()})
+        return "Issued"
+    return {"void": "Voided", "complete": "Complete", "post": "Posted", "supersede": "Superseded",
+            "acknowledge": "Acknowledged", "award": "Awarded", "deliver": "Delivered"}[action]
+
+@app.post("/p/<pid>/r/<identifier>/action")
+def record_action(pid, identifier):
+    action = read_text("action")
+    try:
+        with database(write=True) as db:
+            project = project_access(db, pid)
+            db.lock(pid)
+            row = allowed_entry(db, pid, identifier)
+            if action not in actions_for(row):
+                abort(403)
+            if action == "revision":
+                preserved = {key: value for key, value in row["data"].items()
+                             if key not in {"snapshot", "signed", "accepted_at", "choice", "chosen_at", "chosen_by", "on_behalf", "needs_approval", "released_at", "released_by"}}
+                copy = insert(db, pid, row["kind"], row["title"] + " · revision", g.user["id"],
+                              audience=row["audience"], partner=row["partner"], body=row["body"], data=preserved)
+                return redirect(url_for("form_record", pid=pid, identifier=copy))
+            status = act_record(db, project, row, action)
+            update(db, row, status=status)
+        flash("Updated.", "success")
+    except (ValueError, InvalidOperation) as error:
+        flash(str(error), "error")
+    return redirect(url_for("detail", pid=pid, identifier=identifier))
+
+@app.post("/p/<pid>/r/<identifier>/comment")
+def comment(pid, identifier):
+    with database(write=True) as db:
+        project_access(db, pid)
+        parent = allowed_entry(db, pid, identifier)
+        if parent["kind"] not in {"spec", "plan", "schedule", "message", "bid", "po", "warranty"}:
+            abort(400)
+        content = read_text("body", 8000)
+        if not content:
+            abort(400, "Enter a comment.")
+        audience = "internal"
+        if parent["kind"] == "message" and g.user["role"] in MANAGEMENT | {"client"}:
+            audience = parent["audience"]
+        insert(db, pid, "comment", g.user["name"], g.user["id"], status="Posted", audience=audience,
+               parent=identifier, body=content, partner=parent["partner"] if parent["kind"] in {"message", "bid", "po"} else None,
+               data={"from_role": g.user["role"]})
+    return redirect(url_for("detail", pid=pid, identifier=identifier))
+
+@app.post("/p/<pid>/invoices")
+def invoices(pid):
+    require_role(FINANCE)
+    try:
+        with database(write=True) as db:
+            project = project_access(db, pid)
+            db.lock(pid)
+            kind = read_text("kind")
+            result = draft_invoice(db, project, g.user["id"], kind,
+                                   read_text("billing_month" if kind == "Monthly" else "milestone"))
+        return redirect(url_for("detail", pid=pid, identifier=result))
+    except ValueError as error:
+        flash(str(error), "error")
+        return redirect(url_for("module", pid=pid, kind="invoice"))
+
+@app.post("/p/<pid>/invoices/<identifier>/reconcile")
+def reconcile(pid, identifier):
+    require_role(FINANCE)
+    try:
+        with database(write=True) as db:
+            project_access(db, pid)
+            db.lock(pid)
+            row = allowed_entry(db, pid, identifier)
+            if row["kind"] != "invoice":
+                abort(404)
+            reference = read_title("reference")
+            amount, paid, credit = (integer_money(read_text(key)) for key in ("amount", "payments", "qb_credit"))
+            if paid < 0 or credit < 0:
+                raise ValueError("Payments and credits must be zero or higher.")
+            if any(other["data"].get("reference") == reference and other["id"] != identifier
+                   for other in entries(db, pid, "invoice")):
+                raise ValueError("That QuickBooks reference is already used on this project.")
+            row["data"].update(reference=reference, posted_total=amount, payments=paid, qb_credit=credit,
+                               due=validated_date(read_text("due")), reconciled_at=now(),
+                               reconciled_by=g.user["name"])
+            update(db, row, status="Reconciled", audience="client")
+        flash("QuickBooks reconciliation saved.", "success")
+    except ValueError as error:
+        flash(str(error), "error")
+    return redirect(url_for("detail", pid=pid, identifier=identifier))
+
+@app.route("/company/<kind>", methods=["GET", "POST"])
+def company(kind):
+    require_role(COMPANY)
+    if kind not in {"lead", "template", "people", "report", "settings"}:
+        abort(404)
+    invitation = None
+    try:
+        with database(write=request.method == "POST") as db:
+            if request.method == "POST":
+                intent = read_text("intent")
+                if kind in {"lead", "template"}:
+                    company_record_change(db, kind, intent)
+                    return redirect(url_for("company", kind=kind))
+                if kind == "people":
+                    require_role({"owner", "operations", "admin"})
+                    invitation = manage_accounts(db, intent)
+                if kind == "settings":
+                    require_role({"owner", "operations"})
+                    allowed = [r for r in request.form.getlist("construction_roles") if r in MANAGEMENT]
+                    if not allowed:
+                        raise ValueError("Select at least one management role.")
+                    data = json.dumps({"construction_roles": allowed})
+                    db.run("INSERT INTO settings VALUES('portal',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (data,))
+                    flash("Settings saved.", "success")
+                    return redirect(url_for("company", kind=kind))
+            rows = entries(db, kind=kind) if kind in {"lead", "template"} else []
+            accounts = db.all("SELECT id,name,email,role,disabled FROM users ORDER BY name") if kind == "people" else []
+            settings = settings_values(db)
+            report = []
+            if kind == "report":
+                projects = db.all("SELECT * FROM projects ORDER BY name") if g.user["role"] in {"owner", "operations"} else db.all(
+                    "SELECT p.* FROM projects p JOIN members m ON m.project=p.id WHERE m.uid=? ORDER BY p.name", (g.user["id"],))
+                for project in projects:
+                    pid = project["id"]
+                    financial = finance_view(db, pid)[1] if g.user["role"] in FINANCE else None
+                    selections = [r for r in entries(db, pid, "spec") if r["data"].get("type") == "Selection"]
+                    completed = sum(r["status"] in {"Selected", "Released"} for r in selections)
+                    schedule = entries(db, pid, "schedule")
+                    progress = sum(r["status"] == "Complete" for r in schedule)
+                    report.append((project, financial, completed, len(selections), progress, len(schedule)))
+    except ValueError as error:
+        flash(str(error), "error")
+        return redirect(url_for("company", kind=kind))
+    return render_template("company.html", kind=kind, rows=rows, accounts=accounts, fields=fields_for(kind),
+                           invitation=invitation, settings=settings, report=report, management=MANAGEMENT)
+
+def company_record_change(db, kind, intent):
+    identifier = read_text("id")
+    if identifier:
+        row = entry(db, identifier)
+        if row["project"] or row["kind"] != kind:
+            abort(404)
+        if intent == "convert":
+            if kind != "lead":
+                abort(400)
+            if row["status"] == "Converted":
+                raise ValueError("This lead is already linked to a project.")
+            identifier = new_project(db, row["title"], row["data"].get("address", ""), "", 1000000)
+            row["data"]["project"] = identifier
+            update(db, row, status="Converted")
+            insert(db, identifier, "message", "Consultation notes", g.user["id"], status="Open", audience="management",
+                   body=row["body"])
+        elif intent == "stage" and kind == "lead":
+            status = read_text("status")
+            if status not in {"New", "Contacted", "Consultation booked", "Qualified", "Closed"}:
+                abort(400)
+            row["data"]["consult"] = read_text("consult")
+            row["data"]["lead_owner"] = g.user["name"]
+            update(db, row, status=status)
+    else:
+        payload = read_fields(db, kind, None)
+        insert(db, None, kind, read_title(), g.user["id"], status="New" if kind == "lead" else "Available",
+               body=read_text("body"), data=payload)
+    flash("Saved.", "success")
+
+def manage_accounts(db, intent):
+    if intent == "invite":
+        email = read_text("email", 254).lower()
+        role = read_text("role")
+        if not valid_email(email) or role not in ROLES or role == "owner":
+            raise ValueError("Enter a valid email and choose a role.")
+        if role in MANAGEMENT and g.user["role"] == "admin":
+            abort(403)
+        person = db.one("SELECT id,role,disabled FROM users WHERE email=?", (email,))
+        if person:
+            if person["disabled"] or person["role"] == "owner" or person["role"] != role:
+                raise ValueError("An account exists with a different role or is disabled.")
+            key = person["id"]
+        else:
+            key = uid()
+            db.run("INSERT INTO users(id,email,name,role) VALUES(?,?,?,?)", (key, email, read_title("name"), role))
+        token = issue_token(db, key, "invite", 96)
+        return url_for("auth.setup", token=token, _external=True)
+    if intent == "disable":
+        key = read_text("id")
+        person = db.one("SELECT id,role,disabled FROM users WHERE id=?", (key,))
+        if not person or person["role"] == "owner" or key == g.user["id"]:
+            abort(403)
+        if person["role"] in MANAGEMENT and g.user["role"] == "admin":
+            abort(403)
+        db.run("UPDATE users SET disabled=? WHERE id=?", (int(not person["disabled"]), key))
+        db.run("DELETE FROM tokens WHERE uid=?", (key,))
+    return None
+
+@app.post("/api/website/leads")
+def website_lead():
+    key = os.getenv("CEDAR_WEBSITE_LEAD_SECRET")
+    if not key or not hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + key):
+        abort(401)
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a JSON object"), 400
+    def clean(key, limit):
+        return str(data.get(key) or "").strip()[:limit]
+    name, email = clean("name", 180), clean("email", 254).lower()
+    if not name or not valid_email(email):
+        return jsonify(error="Valid name and email required"), 400
+    reference = clean("reference", 120)
+    with database(write=True) as db:
+        if not consume_rate(db, "website-intake", 240, 3600):
+            return jsonify(error="Intake temporarily rate limited"), 429
+        if reference:
+            if any(row["data"].get("reference") == reference for row in entries(db, kind="lead")):
+                return jsonify(status="received"), 200
+        insert(db, None, "lead", name, "website", status="New", body=clean("message", 12000),
+               data={"email": email, "phone": clean("phone", 80), "address": clean("address", 350),
+                     "source": "thebetterwaytobuild.com", "reference": reference})
+    return jsonify(status="received"), 201
+
+@app.get("/how-to")
+def help_page():
+    return render_template("help.html")
+
+@app.get("/p/<pid>/weather")
+def weather(pid):
+    with database() as db:
+        project_access(db, pid)
+        if not may_create(g.user["role"], "log"):
+            abort(403)
+        location = db.one("SELECT * FROM project_locations WHERE project=?", (pid,))
+    if not location:
+        return jsonify(observation=None)
+    return jsonify(observation=latest_observation(location["latitude"], location["longitude"]))

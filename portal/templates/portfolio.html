@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-head"><div><h1>Projects</h1><p>{{ 'Manage design and construction across your projects.' if may_create_project else 'Open a project to see the latest activity.' }}</p></div>{% if may_create_project %}<a class="btn" href="#new-project">{{ icon('plus') }} New project</a>{% endif %}</div>
+<div class="project-grid">
+{% for project in projects %}<a class="project-card" href="{{ url_for('project_home',pid=project.id) }}"><div class="project-art" aria-hidden="true">{{ icon('home') }}</div><div class="project-card-content"><span class="status">{{ project.phase }}</span><h2>{{ project.name }}</h2><p>{{ project.address }}</p><span class="project-open">Open project {{ icon('right') }}</span></div></a>
+{% else %}<div class="empty card">{{ icon('home') }}<h2>No projects yet</h2><p>{{ 'Create a project or convert a lead after the consultation.' if may_create_project else 'Projects appear here once Cedar Winds gives you access.' }}</p></div>{% endfor %}
+</div>
+{% if may_create_project %}
+<div class="two-col portfolio-lower">
+<section class="card" id="new-project"><h2>New project</h2><form class="stack" method="post" action="{{ url_for('create_project') }}">{{ shield() }}
+<label>Project name<input name="name" required placeholder="Project name"></label><label>Property address<input name="address"></label>
+<div class="pair"><label>Pre-construction due date<input type="date" name="due"></label><label>Move-in draw amount<input name="closeout" type="number" min="0" step=".01" value="10000"></label></div>
+{% if templates %}<label>Project template<select name="template"><option value="">Blank project</option>{% for item in templates if item.data.template_type == 'Project' %}<option value="{{ item.id }}">{{ item.title }}</option>{% endfor %}</select></label>{% endif %}
+<button class="btn">Create project</button></form></section>
+<section class="card"><div class="card-head"><h2>Recent leads</h2><a href="{{ url_for('company',kind='lead') }}">All leads {{ icon('right') }}</a></div>
+{% for lead in leads[:4] %}<div class="list-row"><div><strong>{{ lead.title }}</strong><small>{{ lead.data.get('email','') }}</small></div><span class="status">{{ lead.status }}</span></div>{% else %}<p class="muted">Website inquiries and manually entered leads appear here.</p>{% endfor %}</section>
+</div>
+{% endif %}
+{% endblock %}

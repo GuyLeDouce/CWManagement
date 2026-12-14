@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Cedar Winds Design-Build{% endblock %}
+{% block body %}
+<div class="login-shell">
+<section class="login-copy"><div class="line-design" aria-hidden="true"></div><span class="login-kicker">CEDAR WINDS DESIGN-BUILD</span><h1>Your project,<br>from plans to<br>move-in.</h1><p>Follow the build, review selections, and keep decisions in one place.</p></section>
+<section class="login-form"><h2>Sign in</h2><p>Use the email associated with your Cedar Winds project.</p>
+<form method="post" action="{{ url_for('auth.authenticate') }}" class="stack">{{ shield() }}
+<label>Email address<input name="email" type="email" autocomplete="username" required></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+<button class="btn">Sign in {{ icon('right') }}</button></form>
+<details class="recovery"><summary>Set up or reset your password</summary>
+<form method="post" action="{{ url_for('auth.access') }}" class="stack">{{ shield() }}<label>Email address<input name="email" type="email" autocomplete="email" required></label><button class="btn secondary">Send access link</button></form></details>
+</section>
+</div>
+{% endblock %}

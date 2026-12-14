@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "fields.html" import input_field with context %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('module',pid=project.id,kind=kind) }}">{{ labels[kind] }}</a></div><h1>{{ 'Edit ' + row.title if row else 'New ' + {'spec':'specification or selection','proposal':'proposal','schedule':'schedule task','todo':'to-do','bill':'bill','po':'purchase order','log':'job log entry','bid':'bid package','photo':'photo or video','plan':'drawing revision','change':'client request','warranty':'warranty request','estimate':'estimate group','inventory':'inventory item','message':'message','file':'file'}.get(kind,'record') }}</h1></div></div>
+<section class="card form-card">
+{% if parent %}<p class="muted">Attaching to {{ parent.title }}</p>{% endif %}
+<form class="stack" method="post" enctype="multipart/form-data" {% if kind == 'log' and not row %}data-weather-url="{{ url_for('weather',pid=project.id) }}"{% endif %}>
+{{ shield() }}
+{% if parent %}<input type="hidden" name="parent" value="{{ parent.id }}">{% endif %}
+<label>Title<input name="title" value="{{ row.title if row else '' }}" maxlength="180" required></label>
+<label>{{ 'Specification information' if kind == 'spec' else 'Description' }}<textarea name="body" rows="5">{{ row.body if row else '' }}</textarea></label>
+{% for key,label,mode,choices in fields %}{{ input_field(key,label,mode,choices,row.data.get(key) if row else default.get(key),options) }}{% endfor %}
+{% if kind in ['file','photo','plan'] %}<label>{{ 'Replace upload' if row else 'Upload file' }}<input type="file" name="upload" {{ '' if row else 'required' }}></label><small>Maximum file size 25 MB.</small>{% endif %}
+{% if is_management and kind not in ['proposal','change','estimate','bill','inventory','warranty','bid','po'] %}
+{% set selected = row.audience if row else {'spec':'client','message':'client','log':'internal','plan':'shared','schedule':'shared','todo':'internal','photo':'client','file':'internal'}.get(kind,'internal') %}
+<label>Visible to<select name="audience">{% for key,caption in audiences.items() %}<option value="{{ key }}" {{ 'selected' if selected == key }}>{{ caption }}</option>{% endfor %}</select></label>{% endif %}
+{% if members and kind not in ['proposal','estimate','bill','inventory'] %}<label>{{ 'Assign to' if kind in ['todo','schedule'] else 'Assigned partner / recipient' }}<select name="partner"><option value="">None</option>{% for member in members %}<option value="{{ member.id }}" {{ 'selected' if row and row.partner == member.id }}>{{ member.name }} · {{ roles[member.role] }}</option>{% endfor %}</select></label>{% endif %}
+<div class="buttons"><button class="btn">Save {{ 'and publish update' if row and kind == 'schedule' and row.status == 'Published' else 'draft' if not row and is_management and kind not in ['todo','message','warranty'] else '' }}</button><a class="btn secondary" href="{{ url_for('module',pid=project.id,kind=kind) }}">Cancel</a></div>
+</form></section>
+{% endblock %}

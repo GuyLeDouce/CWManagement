@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% macro linked(row) %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><div><strong>{{ row.title }}</strong><small>{{ labels[row.kind] }}{% if row.data.get('due') %} · {{ row.data.due }}{% endif %}</small></div><span class="status">{{ row.status }}</span></a>{% endmacro %}
+{% block body %}
+<div class="hero"><div><div class="phase"><i></i>{{ project.phase }}</div><h1>{{ project.name }}</h1>{% if project.address %}<p>{{ icon('pin') }} {{ project.address }}</p>{% endif %}</div><a href="{{ url_for('module',pid=project.id,kind='schedule') }}" class="btn hero-btn">{{ icon('schedule') }} Project schedule</a></div>
+{% if early_due and is_management %}<div class="notice">The pre-construction due date has arrived. Management review is pending.</div>{% endif %}
+{% if may_authorize and not project.construction_authorized and project.phase == 'Pre-construction' %}
+<section class="notice action-notice"><span>The OFC has been acknowledged. Confirm when construction is authorized.</span><form method="post" action="{{ url_for('authorize',pid=project.id) }}">{{ shield() }}<button class="btn">Authorize construction</button></form></section>
+{% endif %}
+{% set complete = schedule|selectattr('status','equalto','Complete')|list|length %}
+<div class="stat-grid">
+<section class="stat"><span class="stat-icon">{{ icon('schedule') }}</span><div><small>Schedule completed</small><strong>{{ complete }} <em>of {{ schedule|length }} tasks</em></strong></div></section>
+<section class="stat"><span class="stat-icon">{{ icon('todo') }}</span><div><small>Items to review</small><strong>{{ actions|length }}</strong></div></section>
+{% if finance %}<section class="stat"><span class="stat-icon">{{ icon('finance') }}</span><div><small>Amount due</small><strong>{{ money(finance.due) }}</strong></div></section>{% else %}<section class="stat"><span class="stat-icon">{{ icon('log') }}</span><div><small>Recent updates</small><strong>{{ updates|length }}</strong></div></section>{% endif %}
+</div>
+<div class="dashboard-grid">
+<section class="card"><div class="card-head"><h2>Needs attention</h2></div>{% for row in actions %}{{ linked(row) }}{% else %}<p class="muted">No open decisions or actions to review.</p>{% endfor %}</section>
+<section class="card"><div class="card-head"><h2>Upcoming schedule</h2><a href="{{ url_for('module',pid=project.id,kind='schedule') }}">Full schedule {{ icon('right') }}</a></div>
+{% for row in (schedule|rejectattr('status','equalto','Complete')|list)[:5] %}{% if loop.index <= 5 %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><div><strong>{{ row.title }}</strong><small>{{ row.data.get('start') or 'Date to be confirmed' }}</small></div>{{ icon('right') }}</a>{% endif %}{% else %}<p class="muted">Upcoming work will appear when the schedule is published.</p>{% endfor %}</section>
+{% if finance %}<section class="card"><div class="card-head"><h2>Finances</h2><a href="{{ url_for('module',pid=project.id,kind='finance') }}">View details {{ icon('right') }}</a></div>{% include 'finance.html' %}</section>{% endif %}
+<section class="card"><div class="card-head"><h2>Recent updates</h2></div>{% for row in updates %}{{ linked(row) }}{% else %}<p class="muted">No recent project updates.</p>{% endfor %}</section>
+<section class="card photos-home"><div class="card-head"><h2>Recent photos</h2><a href="{{ url_for('module',pid=project.id,kind='photo') }}">Photo library {{ icon('right') }}</a></div>
+{% if photos %}<div class="media-grid">{% for row in photos %}<a href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">{% if row.data.get('media','').startswith('video') %}<video muted preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}" loading="lazy">{% endif %}<strong>{{ row.title }}</strong></a>{% endfor %}</div>{% else %}<p class="muted">Published project photos will appear here.</p>{% endif %}</section>
+</div>
+{% endblock %}

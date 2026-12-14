@@ -1,8 +1,0 @@
-.next
-node_modules
-package-lock.json
-prisma/migrations
-public/icons
-docs/original-requirements.md
-test-results
-playwright-report

@@ -1,0 +1,24 @@
+{% macro input_field(key,label,mode,choices,value,options={}) %}
+{% if mode in ['lines','options'] %}
+<section class="repeat-block" data-repeat><div class="card-head"><h3>{{ label }}</h3><button class="btn secondary small" type="button" data-add-row>Add {{ 'line' if mode == 'lines' else 'option' }}</button></div>
+<div data-rows>{% for item in (value if value is iterable and value is not string else []) %}
+{{ repeat_row(key,mode,item) }}{% endfor %}</div><template>{{ repeat_row(key,mode,{}) }}</template></section>
+{% elif mode == 'textarea' %}<label>{{ label }}<textarea name="{{ key }}" rows="4">{{ value or '' }}</textarea></label>
+{% elif mode == 'select' %}<label>{{ label }}<select name="{{ key }}">{% for item in choices %}<option value="{{ item }}" {{ 'selected' if value == item }}>{{ item }}</option>{% endfor %}</select></label>
+{% elif mode in ['spec','bid','po','spec_multi','estimate_multi','schedule_multi'] %}
+{% set multiple=mode.endswith('_multi') %}<label>{{ label }}<select name="{{ key }}" {{ 'multiple size=5' if multiple }}>{% if not multiple %}<option value="">None</option>{% endif %}{% for item in options.get(mode.replace('_multi',''),[]) %}<option value="{{ item.id }}" {{ 'selected' if (value and item.id in value if multiple else value == item.id) }}>{{ item.title }}</option>{% endfor %}</select></label>
+{% elif mode == 'milestone' %}<label>{{ label }}<select name="{{ key }}"><option value="">Regular schedule task</option>{% for item in milestones %}<option value="{{ loop.index0 }}" {{ 'selected' if value == loop.index0|string }}>{{ loop.index }}. {{ item[0] }}</option>{% endfor %}</select></label>
+{% else %}
+{% set numeric = mode in ['money','percent','integer'] %}
+<label>{{ label }}<input name="{{ key }}" type="{{ 'number' if numeric else mode }}" {% if mode in ['money','percent'] %}step=".01"{% endif %} value="{{ value/100 if mode in ['money','percent'] and value is number else value if value is not none else '' }}"></label>
+{% endif %}
+{% endmacro %}
+{% macro repeat_row(key,mode,item) %}
+<div class="repeat-row">
+<label>{{ 'Line description' if mode == 'lines' else 'Option name' }}<input name="{{ key }}" value="{{ item.get('name','') }}"></label>
+{% if mode == 'lines' %}<label>Quantity<input type="number" step=".0001" min="0" name="{{ key }}_quantity" value="{{ item.get('quantity',1) }}"></label>{% endif %}
+<label>{{ 'Unit cost' if mode == 'lines' else 'Client price (blank for TBD)' }}<input type="number" step=".01" name="{{ key }}_price" value="{{ item.price/100 if item.get('price') is not none else '' }}"></label>
+{% if mode == 'options' %}<label>Description<textarea name="{{ key }}_description" rows="2">{{ item.get('description','') }}</textarea></label>
+<label>Internal cost lines<textarea name="{{ key }}_cost" rows="2" placeholder="Material | 250.00">{% for line in item.get('cost_lines',[]) %}{{ line.name }} | {{ line.total / 100 }}{{ '\n' }}{% endfor %}</textarea></label>{% endif %}
+<button class="text-button remove" type="button" data-remove-row>Remove</button></div>
+{% endmacro %}

@@ -1,0 +1,2 @@
+{% extends "base.html" %}
+{% block body %}<section class="card compact"><h1>Set up your account</h1><p>{{ record.name }}, create a password for the Cedar Winds Portal.</p><form class="stack" method="post">{{ shield() }}<label>New password<input type="password" minlength="12" maxlength="256" name="password" autocomplete="new-password" required></label><button class="btn">Save password and sign in</button></form></section>{% endblock %}

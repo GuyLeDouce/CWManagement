@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Cedar Winds Design-Build Portal{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
+<script defer src="{{ url_for('static', filename='portal.js') }}"></script>
+</head>
+<body>
+{% macro shield() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endmacro %}
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static',filename='icons.svg') }}#{{ name }}"></use></svg>{% endmacro %}
+<header class="topbar">
+<a href="{{ url_for('portfolio') }}" class="brand"><img src="{{ url_for('static', filename='logo.webp') }}" alt="Cedar Winds Design-Build"><span>Project Portal</span></a>
+{% if g.user %}
+<nav class="toplinks" aria-label="Company"><a href="{{ url_for('portfolio') }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a>
+{% if g.user.role in ['owner','operations','finance','admin'] %}
+<a href="{{ url_for('company',kind='lead') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'lead' }}">Leads</a>
+<a href="{{ url_for('company',kind='report') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'report' }}">Reports</a>
+<details class="top-menu"><summary>Company</summary><div class="menu-pop"><a href="{{ url_for('company',kind='people') }}">People & Partners</a><a href="{{ url_for('company',kind='template') }}">Templates</a><a href="{{ url_for('company',kind='settings') }}">Settings</a></div></details>
+{% endif %}</nav>
+<details class="top-menu account"><summary><span class="avatar">{{ g.user.name[:1] }}</span><span class="account-name">{{ g.user.name }}</span></summary><div class="menu-pop"><small>{{ roles[g.user.role] }}</small><a href="{{ url_for('help_page') }}">How to use the portal</a><form method="post" action="{{ url_for('auth.logout') }}">{{ shield() }}<button class="text-button">Sign out</button></form></div></details>
+{% endif %}
+</header>
+{% if g.user and project %}
+<div class="layout">
+<aside class="sidebar">
+<a class="backlink" href="{{ url_for('portfolio') }}">{{ icon('left') }} All projects</a>
+<div class="project-label"><strong>{{ project.name }}</strong><span>{{ project.phase }}</span></div>
+<nav aria-label="Project sections">
+<a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id) }}">{{ icon('home') }}Overview</a>
+{% for group,items in nav.items() if items|select('in',role_tabs(g.user.role))|list %}
+<div class="nav-group">{{ group }}</div>
+{% for item in items if item in role_tabs(g.user.role) %}
+<a class="nav-item {{ 'selected' if kind == item or (row and row.kind == item) }}" href="{{ url_for('module',pid=project.id,kind=item) }}">{{ icon(item) }}{{ labels[item] }}</a>
+{% endfor %}
+{% endfor %}
+</nav>
+{% if g.user.role in ['owner','operations','pm','admin'] %}
+<a class="nav-item manage-link" href="{{ url_for('manage_project',pid=project.id) }}">{{ icon('settings') }} Project settings</a>
+{% endif %}
+</aside>
+{% else %}<div class="layout wide">{% endif %}
+<main class="main">
+{% for category,message in get_flashed_messages(with_categories=true) %}<div role="status" class="notice {{ category }}">{{ message }}</div>{% endfor %}
+{% block body %}{% endblock %}
+</main>
+</div>
+</body>
+</html>

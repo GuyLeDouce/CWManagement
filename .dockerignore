@@ -1,11 +1,5 @@
-node_modules
-.next
 .git
-.env*
-!.env.example
-test-results
-playwright-report
-coverage
-.data
-*.log
-*.tsbuildinfo
+.venv
+__pycache__
+*.sqlite3*
+.env

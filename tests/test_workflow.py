@@ -1,0 +1,150 @@
+import io
+import os
+import tempfile
+import unittest
+
+from werkzeug.security import generate_password_hash
+
+temp = tempfile.TemporaryDirectory()
+os.environ["CEDAR_SQLITE"] = temp.name + "/portal.sqlite3"
+os.environ["OWNER_EMAIL"] = "owner@example.test"
+os.environ["CEDAR_OWNER_PASSWORD"] = "owner-test-password"
+os.environ["CEDAR_WEBSITE_LEAD_SECRET"] = "test-intake-key"
+
+from portal.app import app
+from portal.db import database
+from portal.domain import entries, finance_view, uid
+
+app.config["TESTING"] = True
+
+class PortalWorkflow(unittest.TestCase):
+    def login(self, email, password="member-test-password"):
+        c = app.test_client()
+        self.assertEqual(c.get("/login").status_code, 200)
+        result = self.post(c, "/login", {"email": email, "password": password})
+        self.assertEqual(result.status_code, 302)
+        return c
+
+    def post(self, client, path, form=(), expected=302):
+        with client.session_transaction() as session:
+            csrf = session.get("csrf")
+        if not csrf:
+            client.get("/")
+            with client.session_transaction() as session:
+                csrf = session["csrf"]
+        result = client.post(path, data={"_csrf": csrf, **dict(form)})
+        self.assertEqual(result.status_code, expected, result.get_data(as_text=True)[:1200])
+        return result
+
+    def add(self, c, pid, kind, title, **fields):
+        response = c.get(f"/p/{pid}/t/{kind}/new")
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True)[:1200])
+        result = self.post(c, f"/p/{pid}/t/{kind}/new", {"title": title, **fields})
+        self.assertIn("/r/", result.location)
+        self.assertEqual(c.get(result.location).status_code, 200)
+        return result.location.split("/")[-1]
+
+    def act(self, c, pid, row, name, **form):
+        return self.post(c, f"/p/{pid}/r/{row}/action", {"action": name, **form})
+
+    def test_project_approval_ordering_and_accounting(self):
+        owner = self.login("owner@example.test", "owner-test-password")
+        self.assertEqual(owner.get("/").status_code, 200)
+        self.assertEqual(owner.get("/company/people").status_code, 200)
+        result = self.post(owner, "/projects", {"name": "Workflow pilot", "address": "Cedar Lake", "closeout": "10000"})
+        pid = result.location.split("/")[-1]
+        for path in [result.location, f"/p/{pid}/manage", f"/p/{pid}/t/spec", f"/p/{pid}/t/budget",
+                     f"/p/{pid}/t/invoice"]:
+            self.assertEqual(owner.get(path).status_code, 200, path)
+        with database(write=True) as db:
+            for email, name, role, access in (
+                ("client1@example.test", "Client One", "client", True),
+                ("client2@example.test", "Client Two", "client", True),
+                ("outside@example.test", "Outside", "client", False),
+                ("trade@example.test", "Assigned Trade", "trade", True),
+                ("vendor@example.test", "Unassigned Trade", "trade", True),
+            ):
+                identifier = uid()
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                       (identifier, email, name, role, generate_password_hash("member-test-password")))
+                if access:
+                    db.run("INSERT INTO members VALUES(?,?)", (pid, identifier))
+        one = self.login("client1@example.test")
+        two = self.login("client2@example.test")
+        outside = self.login("outside@example.test")
+        trade = self.login("trade@example.test")
+        unassigned = self.login("vendor@example.test")
+        self.assertEqual(outside.get(f"/p/{pid}").status_code, 404)
+        self.assertEqual(one.get(f"/p/{pid}/t/estimate").status_code, 404)
+        self.assertEqual(one.post(f"/p/{pid}/authorize", data={}).status_code, 400)
+
+        estimate = self.add(owner, pid, "estimate", "Build cost", category="0100",
+                            lines="Scope", lines_quantity="1", lines_price="500000", pricing="Markup", rate="0")
+        with database() as db:
+            trade_id = db.one("SELECT id FROM users WHERE email='trade@example.test'")["id"]
+        spec = self.add(owner, pid, "spec", "Fixtures", category="Plumbing", type="Selection", allowance="2000",
+                        options="Fixtures A", options_price="2400", audience="client", partner=trade_id,
+                        trade_notes="Private trade hint", client_notes="Private client note")
+        self.assertEqual(one.get(f"/p/{pid}/r/{spec}").status_code, 404)
+        proposal = self.add(owner, pid, "proposal", "Pilot OFC", type="Opinion of Forecasted Costs",
+                            signatures="2", tax="13", estimate_ids=estimate, spec_ids=spec)
+        self.act(owner, pid, proposal, "issue")
+        pdf = one.get(f"/p/{pid}/r/{proposal}/download")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.data.startswith(b"%PDF-"))
+        self.act(one, pid, proposal, "sign", confirm_signature="yes")
+        self.assertIn(b"1 of 2", two.get(f"/p/{pid}/r/{proposal}").data)
+        self.act(two, pid, proposal, "sign", confirm_signature="yes")
+        self.post(owner, f"/p/{pid}/authorize")
+        self.assertEqual(trade.get(f"/p/{pid}/r/{spec}").status_code, 200)
+        self.assertNotIn(b"Private client note", trade.get(f"/p/{pid}/r/{spec}").data)
+        self.assertEqual(unassigned.get(f"/p/{pid}/r/{spec}").status_code, 404)
+        self.post(trade, f"/p/{pid}/r/{spec}/comment", {"body": "Trade-only question"})
+        self.assertNotIn(b"Trade-only question", one.get(f"/p/{pid}/r/{spec}").data)
+        self.act(one, pid, spec, "choose", option="0")
+        self.act(owner, pid, spec, "release")
+        self.assertIn(b"An accepted Client Request is required", owner.get(f"/p/{pid}/r/{spec}").data)
+        change = self.add(owner, pid, "change", "Fixture upgrade", source="Selections",
+                          spec_id=spec, estimate_amount="400", tax="13")
+        self.act(owner, pid, change, "issue")
+        self.act(one, pid, change, "accept")
+        self.act(owner, pid, spec, "release")
+        self.assertIn(b"Released", one.get(f"/p/{pid}/r/{spec}").data)
+        credit = self.add(owner, pid, "change", "Allowance credit", source="Client Requests",
+                          estimate_amount="-200", tax="13")
+        self.act(owner, pid, credit, "issue")
+        self.act(one, pid, credit, "accept")
+        draft = self.post(owner, f"/p/{pid}/invoices", {"kind": "Draw", "milestone": "0"}).location.split("/")[-1]
+        self.assertEqual(one.get(f"/p/{pid}/r/{draft}").status_code, 404)
+        with database() as db:
+            invoice = entries(db, pid, "invoice")[0]
+            self.assertEqual(invoice["data"]["total"], 5_627_400)
+            self.assertEqual(invoice["data"]["adjustments"], [credit])
+        self.post(owner, f"/p/{pid}/invoices/{draft}/reconcile",
+                  {"reference": "QB-100", "amount": "56274", "payments": "25000", "qb_credit": "0"})
+        self.assertEqual(one.get(f"/p/{pid}/r/{draft}").status_code, 200)
+        with database() as db:
+            result = finance_view(db, pid)[1]
+        self.assertEqual(result["ofc"], 56_500_000)
+        self.assertEqual(result["selections"], 45_200)
+        self.assertEqual(result["requests"], -22_600)
+        self.assertEqual(result["complete"], 54_022_600)
+        self.assertEqual(result["due"], 3_127_400)
+        index = self.add(owner, pid, "plan", "Foundation plan", revision="A", sheet="A01",
+                         audience="shared", upload=(io.BytesIO(b"%PDF-minimal"), "test.pdf"))
+        self.assertEqual(trade.get(f"/p/{pid}/r/{index}/download").status_code, 404)
+        self.act(owner, pid, index, "publish")
+        self.assertEqual(trade.get(f"/p/{pid}/r/{index}/download").status_code, 200)
+
+    def test_website_intake(self):
+        client = app.test_client()
+        self.assertEqual(client.post("/api/website/leads", json={}).status_code, 401)
+        data = {"name": "Website lead", "email": "lead@example.test", "reference": "test-form-1"}
+        auth = {"Authorization": "Bearer test-intake-key"}
+        self.assertEqual(client.post("/api/website/leads", headers=auth, json=data).status_code, 201)
+        self.assertEqual(client.post("/api/website/leads", headers=auth, json=data).status_code, 200)
+        with database() as db:
+            self.assertEqual(len([row for row in entries(db, kind="lead") if row["title"] == "Website lead"]), 1)
+
+if __name__ == "__main__":
+    unittest.main()
