@@ -3,13 +3,7 @@
 {% block body %}
 <div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('module',pid=project.id,kind=kind) }}">{{ labels[kind] }}</a></div><h1>{{ 'Edit ' + row.title if row else 'New ' + {'spec':'specification or selection','proposal':'proposal','schedule':'schedule task','todo':'to-do','bill':'bill','po':'purchase order','log':'job log entry','bid':'bid package','photo':'photo or video','plan':'drawing revision','change':'client request','warranty':'warranty request','estimate':'estimate group','inventory':'inventory item','message':'message','file':'file'}.get(kind,'record') }}</h1></div></div>
 {% if templates %}<form method="get" class="template-load"><input type="hidden" name="space" value="{{ g.space }}"><label>Start from a proposal template<select name="template"><option value="">Choose an available template</option>{% for item in templates %}<option value="{{ item.id }}" {{ 'selected' if request.args.get('template')==item.id }}>{{ item.title }}</option>{% endfor %}</select></label><button class="btn secondary">Load template</button></form>{% endif %}
-{% if options.catalog %}
-<dialog id="catalog-dialog" class="catalog-picker"><form method="dialog"><button class="btn secondary">Close</button></form>
-<h2>Cost catalog</h2><label>Find by description, code, trade or tag<input type="search" id="catalog-query" autocomplete="off"></label>
-<p>Choose a line to use its current unit price. Enter the quantity in this project.</p>
-<div id="catalog-results"></div></dialog>
-<template id="catalog-source">{{ options.catalog|tojson }}</template>
-{% endif %}
+{% include "cost_picker.html" %}
 <section class="card form-card">
 {% if row and row.data.source_name %}<p class="notice">From {{ row.data.source_name }} · Check scope and notes. Enter project quantities or 0 for unused lines. Blank prices need review. Check the client allowance separately.</p>{% endif %}
 {% if parent %}<p class="muted">Attaching to {{ parent.title }}</p>{% endif %}

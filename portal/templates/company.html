@@ -12,6 +12,10 @@
 <section class="card"><h2>{{ 'Lead pipeline' if kind=='lead' else 'Available templates' }}</h2>
 {% for row in rows %}<details class="section-details"><summary><strong>{{ row.title }}</strong> <span class="status">{{ row.status }}</span></summary>{% if row.body %}<div class="prose">{{ row.body }}</div>{% endif %}
 {% for key,label,mode,choices in fields if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span><strong>{{ row.data[key] }}</strong></div>{% endfor %}
+{% if kind=='template' %}{% if row.author=='migration' %}<a class="btn secondary" href="{{ url_for('directory',section='proposals') }}">Edit in proposal templates</a>{% else %}
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="intent" value="edit"><input type="hidden" name="id" value="{{ row.id }}">
+<label>Name<input name="title" required value="{{ row.title }}"></label><label>Default notes<textarea name="body">{{ row.body }}</textarea></label>
+{% for key,label,mode,choices in fields %}{{ input_field(key,label,mode,choices,row.data.get(key)) }}{% endfor %}<button class="btn">Save template</button></form>{% endif %}{% endif %}
 {% if kind == 'lead' and row.status != 'Converted' %}<form class="stack" method="post">{{ shield() }}<input type="hidden" name="id" value="{{ row.id }}"><label>Consultation date<input type="datetime-local" name="consult" value="{{ row.data.get('consult','') }}"></label><label>Stage<select name="status">{% for status in ['New','Contacted','Consultation booked','Qualified','Closed'] %}<option {{ 'selected' if status == row.status }}>{{ status }}</option>{% endfor %}</select></label><div class="buttons"><button class="btn secondary" name="intent" value="stage">Update lead</button><button class="btn" name="intent" value="convert">Convert to project</button></div></form>{% elif row.data.get('project') %}<a href="{{ url_for('project_home',pid=row.data.project) }}">View project</a>{% endif %}
 </details>{% else %}<p class="muted">No records yet.</p>{% endfor %}</section></div>
 {% elif kind == 'people' %}

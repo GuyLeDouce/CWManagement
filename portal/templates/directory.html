@@ -1,24 +1,26 @@
 {% extends "base.html" %}
 {% block body %}
-<div class="page-head"><h1>{{ sections[section][0] }} · {{ total }}</h1></div>
+<div class="page-head"><h1>{{ sections[section][0] }} · {{ total }}</h1><a class="btn" href="{{ url_for('edit_directory',section=section,pos=total,new=1) }}">+ Add {{ 'record' if sections[section][1] else 'template' }}</a></div>
 <nav class="spaces">{% for key,meta in sections.items() %}<a class="{{ 'current' if section==key }}" href="{{ url_for('directory',section=key) }}">{{ meta[0] }}</a>{% endfor %}</nav>
 {% if sections[section][1] %}
 <section class="card table-scroll">
 {% if section=='catalog' %}<p>Unit prices only. Enter quantities after applying a template to a project.</p>{% else %}<p>Directory only. Source permissions are historical and do not grant portal access.</p>{% endif %}
 <form class="template-load" method="get"><input name="q" placeholder="Search all fields" value="{{ query }}"><button class="btn">Search</button></form>
 {% if section=='contacts' and not total %}<p>The source Contacts view returned no records. Trade partners and team members are listed separately.</p>{% endif %}
-<table><thead><tr>{% for label in sections[section][1] %}<th>{{ label }}</th>{% endfor %}</tr></thead><tbody>
-{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></section>
+<table><thead><tr><th></th>{% for label in sections[section][1] %}<th>{{ label }}</th>{% endfor %}</tr></thead><tbody>
+{% for i,row in indexed %}<tr><td><a href="{{ url_for('edit_directory',section=section,pos=i,q=query) }}">Edit</a></td>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></section>
 {% elif section=='specs' %}
 {% if detail is not none %}
 <section class="card"><h2>{{ rows[request.args.item|int].name }}</h2>
-{% for item in detail %}<details class="section-details"><summary>{{ item.category }} · {{ item.title }} · {{ item.lines|length }} cost lines</summary>
+{% set n=request.args.item|int %}<div class="buttons"><a class="btn secondary" href="{{ url_for('edit_directory',section=section,pos=n) }}">Rename template</a><a class="btn" href="{{ url_for('edit_directory',section=section,pos=n,line=detail|length) }}">Add item</a></div>
+<label>Find an item<input type="search" data-filter-scope placeholder="Search item names, categories and costs"></label>
+{% for item in detail %}<details class="section-details" data-scope-item><summary>{{ item.category }} · {{ item.title }} · {{ item.lines|length }} cost lines</summary><a class="btn secondary" href="{{ url_for('edit_directory',section=section,pos=n,line=loop.index0) }}">Edit item and costs</a><p class="prose">{{ item.body }}</p>{% for option in item.options %}<p>{{ option.name }} · {{ option.description }}</p>{% endfor %}
 <div class="table-scroll"><table><thead><tr><th>Line</th><th>Code</th><th>Unit</th><th>Catalog price</th></tr></thead>
 {% for line in item.lines %}<tr><td>{{ line.name }}</td><td>{{ line.code }}</td><td>{{ line.unit }}</td><td>{{ money(line.price) if line.price is not none else line.get('review','Check price') }}</td></tr>{% endfor %}</table></div>
 <details><summary>Original information and amounts · internal reference</summary><pre class="prose">{{ item.raw }}</pre></details></details>{% endfor %}</section>
 {% else %}<section class="card"><p>Apply from a project’s Estimate or Specs &amp; Selections. Original amounts are for reference only.</p>
 {% for r in rows %}<a class="list-row linked" href="{{ url_for('directory',section='specs',item=loop.index0) }}">{{ r.name }} <span>{{ r['items']|length }} items</span></a>{% endfor %}</section>{% endif %}
 {% elif section=='proposals' %}<section class="card"><p>Review legacy pricing, names and placeholders before issuing any proposal. Original display settings are shown for reference.</p>
-{% for r in rows %}<details class="section-details"><summary>{{ r.name }}</summary>{% for text in r.sections %}<p class="prose">{{ text }}</p>{% endfor %}{% for label,value in r.settings %}<div class="label-pair"><span>{{ label }}</span><strong>{{ value }}</strong></div>{% endfor %}</details>{% endfor %}</section>
-{% else %}<section class="card"><p>Directory only · Task details pending verification</p>{% for r in rows %}<div class="list-row">{{ r }}</div>{% endfor %}</section>{% endif %}
+{% for r in rows %}<details class="section-details"><summary>{{ r.name }}</summary><a class="btn secondary" href="{{ url_for('edit_directory',section=section,pos=loop.index0) }}">Edit proposal</a>{% for text in r.sections %}<p class="prose">{{ text }}</p>{% endfor %}{% for label,value in r.settings %}<div class="label-pair"><span>{{ label }}</span><strong>{{ value }}</strong></div>{% endfor %}</details>{% endfor %}</section>
+{% else %}<section class="card"><p>Add tasks to make an imported schedule available in projects.</p>{% for r in rows %}<div class="list-row"><strong>{{ r if r is string else r.name }}</strong><span>{{ 0 if r is string else r.tasks|length }} tasks</span><a href="{{ url_for('edit_directory',section=section,pos=loop.index0) }}">Edit schedule</a></div>{% endfor %}</section>{% endif %}
 {% endblock %}

@@ -63,7 +63,7 @@ if (catalogSource) {
         }
         current.querySelector('[data-choose-cost]').textContent = 'Catalog';
         dialog.close();
-        current.querySelector('[name="lines_quantity"]').focus();
+        current.querySelector('[name="lines_quantity"]')?.focus();
       });
       results.append(choose);
     }
@@ -80,3 +80,36 @@ if (catalogSource) {
     query.select();
   });
 }
+
+document.addEventListener('input', event => {
+  if (!event.target.matches('input[name="lines"]')) return;
+  const row = event.target.closest('.repeat-row');
+  const id = row.querySelector('[name="lines_catalog_id"]');
+  if (id) id.value = '';
+  if (row.querySelector('[name="lines_price"]')?.readOnly) {
+    for (const key of ['code','unit','price']) row.querySelector('[name="lines_'+key+'"]').value = '';
+  }
+});
+const tasks = document.querySelector('[data-tasks]');
+if (tasks) {
+  const numbers = () => tasks.querySelectorAll('.task-number').forEach((el,i)=>el.textContent='Task '+(i+1));
+  numbers();
+  tasks.addEventListener('click', event => {
+    const remove = event.target.closest('[data-remove-row]');
+    if (remove) {
+      const rows = Array.from(tasks.querySelectorAll('.repeat-row'));
+      const n = rows.indexOf(remove.closest('.repeat-row'))+1;
+      for (const row of rows.slice(n)) {
+        const field = row.querySelector('[name="after"]');
+        field.value = field.value.split(',').map(Number).filter(i=>i && i!==n).map(i=>i>n?i-1:i).join(', ');
+      }
+    }
+    requestAnimationFrame(numbers);
+  });
+}
+document.querySelector('[data-filter-scope]')?.addEventListener('input', event => {
+  const search = event.target.value.trim().toLowerCase();
+  for (const item of document.querySelectorAll('[data-scope-item]')) {
+    item.hidden = !item.textContent.toLowerCase().includes(search);
+  }
+});

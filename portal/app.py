@@ -1049,7 +1049,12 @@ def company_record_change(db, kind, intent):
         row = entry(db, identifier)
         if row["project"] or row["kind"] != kind:
             abort(404)
-        if intent == "convert":
+        if kind=="template" and intent=="edit":
+            if row["author"]=="migration":
+                abort(403)
+            row["data"]=read_fields(db,kind,None)
+            update(db,row,title=read_title(),body=read_text("body"))
+        elif intent == "convert":
             if kind != "lead":
                 abort(400)
             if row["status"] == "Converted":
@@ -1190,7 +1195,49 @@ def directory(section):
             index = catalog_index(source(db,"catalog"))
             detail = [parse_item(item,index) for item in rows[n]["items"]]
     total = len(rows)
-    if query and DIRECTORY[section][1]:
-        rows = [r for r in rows if query in " ".join(r).casefold()]
+    indexed = [(i,r) for i,r in enumerate(rows) if not DIRECTORY[section][1] or not query or query in " ".join(r).casefold()]
     return render_template("directory.html", section=section, sections=DIRECTORY, rows=rows,
-                           query=query, total=total, detail=detail)
+                           query=query, total=total, detail=detail, indexed=indexed)
+
+from . import records
+
+@app.route("/company/records/<section>/<int:pos>/edit", methods=["GET","POST"])
+def edit_directory(section,pos):
+    require_role(COMPANY)
+    if section not in DIRECTORY:
+        abort(404)
+    item = request.args.get("line",type=int)
+    creating = request.args.get("new")=="1"
+    with database(write=request.method=="POST") as db:
+        if URL and request.method=="POST":
+            db.run("SELECT pg_advisory_xact_lock(8325616)")
+        rows = source(db,section)
+        if pos>len(rows) or (pos==len(rows))!=creating:
+            abort(409)
+        record = records.default(section) if creating else rows[pos]
+        if section=="schedules":
+            record = records.schedule(record)
+        catalog = []
+        parsed = None
+        if item is not None:
+            if section!="specs" or creating or not 0<=item<=len(record["items"]):
+                abort(404)
+            catalog = source(db,"catalog")
+            raw = record["items"][item] if item<len(record["items"]) else ["","",""]
+            parsed = parse_item(raw,catalog_index(catalog))
+        version = records.version(record)
+        back = url_for("directory",section=section,item=pos if section=="specs" and not creating else None,
+                       q=request.args.get("q") or None)
+        if request.method=="POST":
+            if version!=request.form.get("version"):
+                abort(409,"This record has changed. Reload before editing again.")
+            try:
+                records.edit(db,section,rows,pos,item,catalog)
+            except ValueError as error:
+                abort(400,str(error))
+            flash("Saved to Cedar Winds. Existing project records are unchanged.","success")
+            return redirect(url_for("directory",section=section,item=pos) if section=="specs" else back)
+        options = dict(catalog=[catalog_line(i,r) for i,r in enumerate(catalog)])
+    return render_template("record_edit.html",section=section,meta=DIRECTORY[section],record=record,
+                           parsed=parsed,version=version,options=options,back=back,
+                           creating=creating or (item is not None and item==len(record["items"])))

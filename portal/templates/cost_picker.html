@@ -1,0 +1,7 @@
+{% if options.catalog %}
+<dialog id="catalog-dialog" class="catalog-picker"><form method="dialog"><button class="btn secondary">Close</button></form>
+<h2>Cost catalog</h2><label>Find by description, code, trade or tag<input type="search" id="catalog-query" autocomplete="off"></label>
+<p>Choose a line to use its current unit price. Enter the quantity in this project.</p>
+<div id="catalog-results"></div></dialog>
+<template id="catalog-source">{{ options.catalog|tojson }}</template>
+{% endif %}

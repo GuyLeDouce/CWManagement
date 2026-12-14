@@ -256,6 +256,57 @@ class PortalWorkflow(unittest.TestCase):
             self.assertEqual(owner.get(path+"/r/"+row["id"]+"/edit").status_code,200)
             self.assertEqual(owner.get(path+"/t/"+kind).status_code,200)
 
+        import re
+        from portal.source_data import source, parse_item, catalog_index
+        def change(route, values):
+            target="/company/records/"+route
+            page=owner.get(target)
+            self.assertEqual(page.status_code,200)
+            stamp=re.search(rb'name="version" value="([a-f0-9]+)"',page.data)[1].decode()
+            self.post(owner,target,dict(version=stamp,**values))
+            return stamp
+
+        for kind in ["team","partners","contacts"]:
+            count=10 if kind=="partners" else 4
+            fields={f"field{i}":"Example" for i in range(count)}
+            change(kind+"/0/edit?new=1",fields)
+            fields["field0"]="Updated"
+            stamp=change(kind+"/0/edit",fields)
+            self.post(owner,"/company/records/"+kind+"/0/edit",dict(version=stamp,**fields),expected=409)
+            with database() as db:
+                self.assertEqual(source(db,kind)[0][0],"Updated")
+        change("catalog/0/edit",{f"field{i}":v for i,v in enumerate(["New stud","6.75","ea","Materials","02","",""])})
+        with database() as db:
+            updated=parse_item(source(db,"specs")[0]["items"][0],catalog_index(source(db,"catalog")))
+            self.assertEqual(updated["lines"][0]["price"],675)
+            self.assertEqual(entries(db,pid,"estimate")[0]["data"]["lines"][0]["price"],425)
+        change("specs/0/edit",dict(name="Revised scope"))
+        change("specs/0/edit?line=0",dict(category="A",title="Framing update",type="Selection",
+            lines="New stud",lines_catalog_id="0",choice="Option",description="Choice details",body="Public description"))
+        change("specs/0/edit?line=1",dict(category="B",title="New specification",type="Specification"))
+        change("proposals/0/edit",dict(name="Updated design",type="Design proposal",section_text=["New scope","Conditions"],homework="Survey"))
+        change("schedules/0/edit?new=1",dict(name="Construction",task=["Foundation","Walls"],
+            days=["3","5"],after=["","1"],task_id=["",""]))
+        self.assertIn(b"Construction",owner.get("/company/records/schedules").data)
+        path=self.post(owner,"/projects",{"name":"New import","closeout":"10000"}).location
+        self.post(owner,path+"/layout/schedule",dict(layout="schedule-0"))
+        self.post(owner,path+"/layout/spec",dict(layout="source-0"))
+        with database() as db:
+            pid=path.split("/")[-1]
+            tasks={r["title"]:r for r in entries(db,pid,"schedule")}
+            self.assertEqual(tasks["Walls"]["data"]["predecessors"],[tasks["Foundation"]["id"]])
+            self.assertEqual(tasks["Walls"]["data"]["workdays"],5)
+            items=entries(db,pid,"spec")
+            self.assertEqual(len(items),2)
+            updated=next(r for r in items if r["title"]=="Framing update")
+            self.assertEqual(updated["data"]["lines"][0]["quantity"],"")
+            self.assertEqual(updated["data"]["options"][0]["name"],"Option")
+            proposal=next(r for r in entries(db,kind="template") if r["title"]=="Updated design")
+        page=owner.get(path+"/t/proposal/new?space=design&template="+proposal["id"])
+        self.assertIn(b"New scope",page.data)
+        self.assertIn(b"Survey",page.data)
+        self.assertEqual(owner.get("/company/template").status_code,200)
+
     def test_website_intake(self):
         client = app.test_client()
         self.assertEqual(client.post("/api/website/leads", json={}).status_code, 401)

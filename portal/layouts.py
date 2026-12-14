@@ -39,6 +39,10 @@ def layouts(db, kind):
         if data["template_type"] == FAMILIES[kind]:
             raw = data.get("tasks" if kind == "schedule" else "categories", "")
             result[template["id"]] = (template["title"], [x.strip() for x in raw.splitlines() if x.strip()], template["body"])
+    if kind == "schedule":
+        for n, template in enumerate(source(db,"schedules")):
+            if isinstance(template,dict) and template["tasks"]:
+                result[f"schedule-{n}"] = (template["name"],[task["title"] for task in template["tasks"]],"")
     if kind in {"spec","estimate"}:
         for n, template in enumerate(source(db,"specs")):
             result[f"source-{n}"] = (template["name"], [item[1] for item in template["items"]],
@@ -47,6 +51,23 @@ def layouts(db, kind):
 
 
 def apply_layout(db, pid, author, kind, key):
+    if kind=="schedule" and key.startswith("schedule-"):
+        n = int(key.split("-")[1])
+        schedules = source(db,"schedules")
+        if not 0<=n<len(schedules) or not isinstance(schedules[n],dict):
+            raise ValueError("Choose a schedule with tasks.")
+        existing = {r["data"].get("layout_row"):r["id"] for r in entries(db,pid,kind)}
+        ids = []
+        count = 0
+        for i,task in enumerate(schedules[n]["tasks"]):
+            token = key+"/"+task["id"]
+            if token not in existing:
+                data = dict(sequence=i,layout_row=token,workdays=task["workdays"],milestone="",start="",finish="",
+                            predecessors=[ids[j-1] for j in task["after"]])
+                existing[token] = insert(db,pid,kind,task["title"],author,data=data)
+                count += 1
+            ids.append(existing[token])
+        return count
     if key.startswith("source-"):
         return apply_source(db,pid,author,kind,key)
     choice = layouts(db, kind).get(key)

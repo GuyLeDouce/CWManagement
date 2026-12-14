@@ -39,7 +39,7 @@ def catalog_line(i, row):
                 cost_type=row[3], code=row[4], vendor=row[5], tags=row[6], catalog_id=str(i))
 
 def parse_item(item, index):
-    category, title, raw = item
+    category, title, raw = item[:3]
     lines, fees, options = [], [], []
     parts = re.split(r"(?m)^(Specification Information|Client Notes|Trade Partner Notes|Original Budget|Choices|Internal Notes|Builder Notes)\s*$",raw)
     fields = dict(zip(parts[1::2], [x.strip() for x in parts[2::2]]))
@@ -64,9 +64,18 @@ def parse_item(item, index):
         text = option.strip().splitlines()
         if text:
             options.append(dict(name=text[0], description="\n".join(text[1:-1]), price=None, image="",cost_lines=[]))
-    return dict(category=category,title=title,raw=raw,lines=lines,fees=fees,options=options,
+    result = dict(category=category,title=title,raw=raw,lines=lines,fees=fees,options=options,
                 body=fields.get("Specification Information",""),client_notes=fields.get("Client Notes",""),
                 trade_notes=fields.get("Trade Partner Notes",""),type="Selection" if "Choices" in fields else "Specification")
+
+    if len(item)>3:
+        custom = item[3]
+        by_id = {str(i):row for group in index.values() for i,row in group}
+        result.update({k:v for k,v in custom.items() if k!="links"})
+        result["lines"] = [catalog_line(int(ref),by_id[ref]) if ref in by_id else
+                           dict(name=name,quantity="",total=0,price=None,unit="",code="",cost_type="",review="Choose catalog line")
+                           for name,ref in custom["links"]]
+    return result
 
 def prepare(db, bundle):
     index = catalog_index(bundle["catalog"])
@@ -107,7 +116,8 @@ def apply_source(db,pid,author,kind,key):
             body = ""
         else:
             item.pop("raw")
-            item.update(allowance=0,due="",room="")
+            item.update(allowance=0,due="")
+            item.setdefault("room","")
         item.update(layout_row=token,sequence=n,source_name=templates[identifier]["name"])
         insert(db,pid,kind,title,author,body=body,data=item)
         count += 1

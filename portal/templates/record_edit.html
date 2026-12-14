@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% macro cost(line) %}
+<div class="repeat-row">
+<label>Cost line<input name="lines" value="{{ line.name }}" required></label>
+<input type="hidden" name="lines_catalog_id" value="{{ line.catalog_id }}">
+<label>Code<input name="lines_code" value="{{ line.code }}" readonly></label>
+<label>Unit<input name="lines_unit" value="{{ line.unit }}" readonly></label>
+<input type="hidden" name="lines_cost_type" value="{{ line.cost_type }}">
+<label>Unit cost<input name="lines_price" value="{{ line.price/100 if line.price is number else '' }}" placeholder="Review" readonly></label>
+<button type="button" class="btn secondary small" data-choose-cost>Catalog</button>
+<button type="button" class="text-button" data-remove-row>Remove</button></div>
+{% endmacro %}
+{% macro choice(o) %}
+<div class="repeat-row"><label>Option<input name="choice" value="{{ o.name }}" required></label>
+<label>Description<textarea name="description">{{ o.description }}</textarea></label><button type="button" class="text-button" data-remove-row>Remove</button></div>
+{% endmacro %}
+{% macro task(t) %}
+<div class="repeat-row"><input type="hidden" name="task_id" value="{{ t.id }}">
+<label><span class="task-number">Task</span><input name="task" value="{{ t.title }}" required></label>
+<label>Workdays<input type="number" min="0" max="3650" name="days" value="{{ t.workdays }}"></label>
+<label>Predecessor numbers<input name="after" value="{{ t.after|default([])|join(', ') }}" placeholder="1, 2"></label>
+<button type="button" class="text-button" data-remove-row>Remove</button></div>
+{% endmacro %}
+{% block body %}
+<div class="page-head"><div><a class="breadcrumb" href="{{ back }}">{{ meta[0] }}</a><h1>{{ 'Add' if creating else 'Edit' }} {{ 'item' if parsed else 'record' if meta[1] else 'template' }}</h1></div></div>
+{% include "cost_picker.html" %}
+<section class="card"><form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+{% if meta[1] %}
+<p>{{ 'New pricing applies to future template pulls. Existing project prices stay unchanged.' if section=='catalog' else 'Directory information only. These changes do not send invitations or update login permissions.' }}</p>
+{% for label in meta[1] %}<label>{{ label }}{% if label=='Summary' %}<textarea name="field{{ loop.index0 }}">{{ record[loop.index0] }}</textarea>{% else %}<input name="field{{ loop.index0 }}" value="{{ record[loop.index0] }}" {{ 'required' if loop.first and section!='partners' }}>{% endif %}</label>{% endfor %}
+{% elif parsed %}
+<h2>{{ record.name }}</h2>
+<div class="pair"><label>Category<input name="category" required value="{{ parsed.category }}"></label><label>Room<input name="room" value="{{ parsed.room }}"></label></div>
+<label>Item name<input name="title" required value="{{ parsed.title }}"></label>
+<label>Type<select name="type">{% for t in ['Specification','Selection','Actual cost allowance'] %}<option {{ 'selected' if t==parsed.type }}>{{ t }}</option>{% endfor %}</select></label>
+{% for key,label in [('body','Specification information'),('client_notes','Client notes'),('trade_notes','Trade partner notes'),('internal_notes','Internal notes')] %}<label>{{ label }}<textarea rows="4" name="{{ key }}">{{ parsed.get(key,'') }}</textarea></label>{% endfor %}
+<section data-repeat><div class="card-head"><h2>Cost lines</h2><button type="button" class="btn secondary small" data-add-row>Add line</button></div>
+<p>Choose a catalog item to link its price. Quantities are entered in the project.</p>
+<div data-rows>{% for line in parsed.lines %}{{ cost(line) }}{% endfor %}</div><template>{{ cost({}) }}</template></section>
+<section data-repeat><div class="card-head"><h2>Selection options</h2><button type="button" class="btn secondary small" data-add-row>Add option</button></div>
+<div data-rows>{% for o in parsed.options %}{{ choice(o) }}{% endfor %}</div><template>{{ choice({}) }}</template></section>
+{% if parsed.raw %}<details><summary>Original import for reference</summary><pre class="prose">{{ parsed.raw }}</pre></details>{% endif %}
+{% else %}
+<label>Template name<input name="name" required value="{{ record.name }}"></label>
+{% if section=='proposals' %}
+{% set phase=record.get('type','Design proposal' if 'design' in record.name|lower or 'site visit' in record.name|lower else 'Construction OFC') %}
+<label>Workspace<select name="type">{% for t in ['Design proposal','Construction OFC'] %}<option {{ 'selected' if phase==t }}>{{ t }}</option>{% endfor %}</select></label>
+{% for text in record.sections %}<label>{{ 'Service outline and scope' if loop.first else 'Closing and conditions' }}<textarea name="section_text" rows="12">{{ text }}</textarea></label>{% endfor %}
+{% if record.sections|length==1 %}<label>Closing and conditions<textarea name="section_text"></textarea></label>{% endif %}
+<label>Client homework<textarea name="homework">{{ record.homework }}</textarea></label>
+<details><summary>Imported display settings · reference only</summary>
+{% for label,value in record.settings %}{% if label!='Title' %}<label>{{ label or 'Setting ' ~ loop.index }}{% if value is boolean %}<input type="checkbox" value="yes" name="setting{{ loop.index0 }}" {{ 'checked' if value }}>{% else %}<input name="setting{{ loop.index0 }}" value="{{ value }}">{% endif %}</label>{% endif %}{% endfor %}</details>
+{% elif section=='schedules' %}
+<section data-repeat data-tasks><div class="card-head"><h2>Schedule tasks</h2><button type="button" class="btn secondary small" data-add-row>Add task</button></div>
+<p>Use earlier task numbers separated by commas. Leave workdays blank to set the duration in the project.</p>
+<div data-rows>{% for t in record.tasks %}{{ task(t) }}{% endfor %}</div><template>{{ task({}) }}</template></section>
+{% endif %}{% endif %}
+<div class="buttons"><button class="btn">Save changes</button><a class="btn secondary" href="{{ back }}">Cancel</a></div>
+</form></section>
+{% endblock %}
