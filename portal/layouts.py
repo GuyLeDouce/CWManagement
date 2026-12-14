@@ -74,9 +74,9 @@ def apply_layout(db, pid, author, kind, key):
                         allowance=0, lines=[], options=[], due="", client_notes="", trade_notes="")
         else:
             amount = integer_money(parts[2]) if len(parts) > 2 else 0
-            line = dict(name=title, quantity="1", unit=parts[1] if len(parts)>1 else "",
-                        code=title.split(" ")[0], price=amount, total=amount)
-            data.update(category=title, pricing="Markup", rate=0, lines=[line], cost=amount, sell=amount)
+            line = dict(name=title, quantity="", unit=parts[1] if len(parts)>1 else "",
+                        code=title.split(" ")[0], price=amount, total=0)
+            data.update(category=title, pricing="Markup", rate=0, lines=[line], cost=0, sell=0)
         if not title:
             raise ValueError("Every template row needs a title.")
         previous = insert(db, pid, kind, title[:180], author, body=body, data=data)

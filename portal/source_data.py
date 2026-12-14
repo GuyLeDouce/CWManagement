@@ -14,6 +14,7 @@ LABELS = {
     "schedules": ("Schedule Templates", []),
 }
 FEES = {"architectural design","interior design","administration","operating costs","site maintenance",
+        "site maintenance fees","site maintenanace","shell fee","overhead","covid contingency",
         "window discount fee","mgmt fees","hst","total","subtotal","sub-total","management fees","tax"}
 
 def source(db, key):
@@ -48,6 +49,8 @@ def parse_item(item, index):
         if not sep or not name or not re.fullmatch(r"[-($\d,. )]+|TBD",amount.strip()):
             continue
         key = normalize(name)
+        if re.fullmatch(r"-+",key):
+            continue
         if key in FEES:
             fees.append([name,amount])
             continue

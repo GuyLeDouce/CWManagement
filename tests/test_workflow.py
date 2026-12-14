@@ -232,6 +232,30 @@ class PortalWorkflow(unittest.TestCase):
                     smtp_connection()
                 self.assertEqual(smtp.call_count, 1)
 
+    def test_private_import(self):
+        from portal.source_data import prepare
+        owner = self.login("owner@example.test", "owner-test-password")
+        path = self.post(owner, "/projects", {"name":"Import example","closeout":"10000"}).location
+        pid = path.split("/")[-1]
+        data = {"catalog":[["Stud","$4.25","ea","Materials","01","",""]],
+                "specs":[dict(name="Framing",items=[["Walls","Framing","Original Budget\nDescription\tAmount\nStud\t$8.50\nOther\t$5.00\nHST\t$1.75\nSpecification Information\nExample\nTrade Partner Notes\nPrivate"]])],
+                "proposals":[dict(name="Design",sections=["Scope"],settings=[])],"team":[],"partners":[],"schedules":[]}
+        with database(write=True) as db:
+            counts=prepare(db,data)
+            self.assertEqual((counts["matched"],counts["lines"],counts["fees"]),(1,2,1))
+        for section in [*data,"contacts","specs?item=0"]:
+            self.assertEqual(owner.get("/company/records/"+section).status_code,200)
+        for kind in ["spec","estimate"]:
+            self.post(owner,path+"/layout/"+kind,dict(layout="source-0"))
+            with database() as db:
+                row=entries(db,pid,kind)[0]
+                self.assertEqual(row["data"]["lines"][0]["price"],425)
+                self.assertEqual(row["data"]["lines"][0]["quantity"],"")
+                self.assertIsNone(row["data"]["lines"][1]["price"])
+                self.assertNotIn("Private",row["body"])
+            self.assertEqual(owner.get(path+"/r/"+row["id"]+"/edit").status_code,200)
+            self.assertEqual(owner.get(path+"/t/"+kind).status_code,200)
+
     def test_website_intake(self):
         client = app.test_client()
         self.assertEqual(client.post("/api/website/leads", json={}).status_code, 401)

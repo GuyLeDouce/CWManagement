@@ -66,7 +66,7 @@ def load_user():
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
-    if not g.user and request.endpoint != "verified_transfer" and not (request.blueprint == "auth" or request.endpoint == "help_page"):
+    if not g.user and not (request.blueprint == "auth" or request.endpoint == "help_page"):
         return redirect(url_for("auth.login"))
 
 @app.after_request
@@ -149,19 +149,21 @@ def read_list(key, mode):
     if len(raw) > 3500:
         raise ValueError("A record can have up to 3500 rows.")
     data = []
+    columns = {k: request.form.getlist(key + "_" + k) for k in
+               ("quantity","price","unit","code","cost_type","catalog_id")}
     for number, value in enumerate(raw):
-        name = value.strip()[:180]
+        name = value.strip()[:500]
         if not name:
             continue
         if mode == "lines":
-            quantities = request.form.getlist(key + "_quantity")
-            rates = request.form.getlist(key + "_price")
+            quantities = columns["quantity"]
+            rates = columns["price"]
             value = quantities[number] if number < len(quantities) else "1"
             quantity = read_decimal(value or "0")
             price = integer_money(rates[number]) if number < len(rates) and rates[number] else None
             if quantity and price is None:
                 raise ValueError("Enter a unit cost for each quantity.")
-            extra = {k: (request.form.getlist(key+"_"+k) + [""]*len(raw))[number][:80]
+            extra = {k: columns[k][number][:300] if number < len(columns[k]) else ""
                      for k in ("unit","code","cost_type","catalog_id")}
             data.append({**extra, "name": name, "quantity": format(quantity,"f") if value else "", "price": price,
                          "total": int((quantity * (price or 0)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))})
@@ -221,6 +223,16 @@ def read_fields(db, kind, project, old=None):
         raise ValueError("Choose a proposal for the current workspace.")
     if kind == "schedule" and g.space == "design" and payload.get("milestone"):
         raise ValueError("Use Build to schedule draws.")
+    if kind in {"spec","estimate","change"}:
+        catalog = source(db,"catalog")
+        for line in payload.get("lines",[]):
+            idx = line.get("catalog_id","")
+            if idx.isdecimal() and len(idx)<8 and int(idx)<len(catalog):
+                origin = catalog[int(idx)]
+                if origin[0] == line["name"]:
+                    line.update(vendor=origin[5],tags=origin[6])
+                else:
+                    line["catalog_id"] = ""
     if kind == "spec":
         for option in payload["options"]:
             picture_id = option["image"]
@@ -621,6 +633,8 @@ def form_record(pid, kind=None, identifier=None):
         options = item_options(db, pid, kind)
         defaults = project_defaults(db, pid)
         options["categories"] = defaults["categories"]
+        if role in MANAGEMENT and kind in {"spec","estimate","change"}:
+            options["catalog"] = [catalog_line(i, r) for i,r in enumerate(source(db,"catalog"))]
         if kind == "estimate":
             default.update(pricing=defaults["pricing"], rate=defaults["rate"])
         templates = [template for template in entries(db, kind="template")
@@ -1158,7 +1172,7 @@ def apply_starter(pid, kind):
         flash(str(error), "error")
     return redirect(url_for("module", pid=pid, kind=kind))
 
-from .source_data import LABELS as DIRECTORY, source, prepare, catalog_index, parse_item
+from .source_data import LABELS as DIRECTORY, source, catalog_line, catalog_index, parse_item
 
 @app.route("/company/records/<section>")
 def directory(section):
@@ -1180,22 +1194,3 @@ def directory(section):
         rows = [r for r in rows if query in " ".join(r).casefold()]
     return render_template("directory.html", section=section, sections=DIRECTORY, rows=rows,
                            query=query, total=total, detail=detail)
-
-@app.route("/migration/verified",methods=["GET","POST"])
-def verified_transfer():
-    if request.method=="GET":
-        return render_template("transfer.html")
-    import hashlib
-    raw = request.form.get("package","").replace("\r\n","\n")
-    if not hmac.compare_digest(hashlib.sha256(raw.encode()).hexdigest(),
-            "52e1b9e698549966d0e47aa1cb66392bea4cd7f0ed2f3bc15a075853250ed1ae"):
-        abort(400)
-    with database(write=True) as db:
-        if URL:
-            db.run("SELECT pg_advisory_xact_lock(8325615)")
-        previous = db.one("SELECT value FROM settings WHERE key='verified-transfer'")
-        if previous:
-            return jsonify(json.loads(previous["value"]))
-        counts = prepare(db,json.loads(raw))
-        db.run("INSERT INTO settings(key,value) VALUES('verified-transfer',?)",(json.dumps(counts),))
-        return jsonify(counts)

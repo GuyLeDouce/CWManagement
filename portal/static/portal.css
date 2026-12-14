@@ -24,3 +24,9 @@ h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(29px,4.2vw,47px);line-height:1.08;
 .repeat-row:has(input[name="lines_unit"]){grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
 .table-scroll tbody tr:first-child{background:#eff7f8}
 @media(max-width:640px){.spaces small{width:100%;margin-top:6px}}
+.catalog-picker{width:min(760px,94vw);border:0;border-radius:14px;padding:24px;color:#143953;max-height:82vh}
+.catalog-picker::backdrop{background:#09283c88}
+.catalog-picker form{float:right}
+.catalog-picker input{width:100%;margin-top:8px}
+.catalog-picker button.list-row{background:white;border:0;border-bottom:1px solid #dce5ea;width:100%;text-align:left;cursor:pointer;color:inherit}
+.catalog-picker button.list-row:hover{background:#eef8f9}
