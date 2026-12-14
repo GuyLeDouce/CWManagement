@@ -194,6 +194,27 @@ class PortalWorkflow(unittest.TestCase):
         with database() as db:
             self.assertEqual(len(entries(db,pid,"estimate")),2)
 
+    def test_sandbox_reset(self):
+        import re
+        from portal import sandbox_reset,records,rooms
+        owner=self.login("owner@example.test","owner-test-password")
+        base=self.post(owner,"/projects",dict(name="Test Project",address="Lake",closeout="10000")).location
+        pid=base.split("/")[-1]
+        path=base+"/reset-test"
+        self.assertEqual(owner.get(path).status_code,404)
+        with patch.object(sandbox_reset,"TEST_ID_HASH",records.version(pid)):
+            with database(write=True) as db:
+                records.save(db,"rooms."+pid,dict(rooms={"one":{}},plans={},standards={}))
+                records.save(db,"sheet."+pid+".design",dict(values={}))
+            self.assertIn("Reset test project",owner.get(base+"/manage").text)
+            stamp=re.search('name="stamp" value="([^"]+)"',owner.get(path).text)[1]
+            self.post(owner,path,dict(confirm="wrong",stamp=stamp))
+            self.post(owner,path,dict(confirm="Test Project",stamp=stamp))
+            with database() as db:
+                self.assertEqual(len(entries(db,pid)),8)
+                self.assertFalse(rooms.get(db,pid)["rooms"])
+                self.assertTrue(db.one("SELECT * FROM sandbox_backups WHERE project=?",(pid,)))
+
     def test_library_navigation(self):
         from portal.library_views import split_name
         from portal.records import save

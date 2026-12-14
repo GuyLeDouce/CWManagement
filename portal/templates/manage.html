@@ -9,4 +9,5 @@
 <section class="card"><h2>Project access</h2>
 {% for person in members %}<div class="list-row"><div><strong>{{ person.name }}</strong><small>{{ roles[person.role] }}</small></div><form method="post">{{ shield() }}<input type="hidden" name="intent" value="remove"><input type="hidden" name="user" value="{{ person.id }}"><button class="text-button">Remove</button></form></div>{% endfor %}
 <form method="post" class="stack">{{ shield() }}<input type="hidden" name="intent" value="member"><label>Add project member<select name="user" required><option value="">Choose an account</option>{% for person in accounts if person.id not in members|map(attribute='id')|list %}<option value="{{ person.id }}">{{ person.name }} · {{ roles[person.role] }}</option>{% endfor %}</select></label><button class="btn secondary">Add access</button></form></section></div>
+{% if can_reset %}<section class="card rollup"><h2>Test project</h2><p>Review and clear project activity while keeping access and company templates.</p><a class="btn remove-scope" href="{{ url_for('reset_test',pid=project.id) }}">Reset test project</a></section>{% endif %}
 {% endblock %}

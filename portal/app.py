@@ -48,7 +48,7 @@ def keep_space(endpoint, values):
 @app.before_request
 def load_user():
     g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
-    if request.endpoint in {"static", "health", "check_sandbox", "website_lead"}:
+    if request.endpoint in {"static", "health", "initial_sandbox", "website_lead"}:
         return
     g.app_logger = app.logger
     g.user = None
@@ -424,7 +424,7 @@ def manage_project(pid):
         accounts = db.all("SELECT id,name,role FROM users WHERE disabled=0 ORDER BY name")
         location = db.one("SELECT * FROM project_locations WHERE project=?", (pid,)) or {}
         defaults = project_defaults(db, pid)
-    return render_template("manage.html", project=project, members=members, accounts=accounts, phases=PHASES, location=location, defaults=defaults, can_price=g.user["role"] in FINANCE)
+    return render_template("manage.html", can_reset=g.user["role"] in sandbox_reset.ROLES and sandbox_reset.eligible(project), project=project, members=members, accounts=accounts, phases=PHASES, location=location, defaults=defaults, can_price=g.user["role"] in FINANCE)
 
 @app.post("/p/<pid>/authorize")
 def authorize(pid):
@@ -2275,17 +2275,40 @@ def room_home(pid):
             state=state,version=version,specs=specs,drawings=drawings,values=rooms.measurements(room) if room else {},
             defaults={k:rooms.finish(state,room,k) for k in rooms.FINISHES} if room else {})
 
-@app.post("/setup/check-sandbox")
-def check_sandbox():
+from . import sandbox_reset
+
+@app.route("/p/<pid>/reset-test",methods=["GET","POST"])
+def reset_test(pid):
+    require_role(sandbox_reset.ROLES)
+    writing=request.method=="POST"
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        data=sandbox_reset.inspect(db,project)
+        if writing:
+            if read_text("confirm")!=project["name"]:
+                flash("No changes made. Enter the project name exactly.","error")
+                return redirect(url_for("reset_test",pid=pid))
+            sandbox_reset.reset(db,pid,g.user["id"],read_text("stamp"))
+            flash("Test project reset. Default milestones restored.","success")
+            return redirect(url_for("project_home",pid=pid))
+        return render_template("reset_test.html",project=project,data=data)
+
+@app.post("/setup/initialize-sandbox")
+def initial_sandbox():
     import hashlib
-    if not hmac.compare_digest(hashlib.sha256(request.get_data()).hexdigest(),"234b108db77fcd21cfc1c0849b0acc5b518371f94de9e29d8d030fc8b1981568"):
+    if not hmac.compare_digest(hashlib.sha256(request.get_data()).hexdigest(),"ad416701a44b57a0ef73ccffb2cc81f0287ad6d2ef5ab454f5eb70429f793ac5"):
         abort(404)
-    with database() as db:
-        results=[]
-        for p in db.all("SELECT id,name,phase FROM projects"):
-            if "test" in p["name"].casefold():
-                pid=p.pop("id")
-                p.update(fingerprint=records.version(pid),counts=db.all("SELECT kind,count(*) AS n FROM entries WHERE project=? GROUP BY kind",(pid,)),
-                         rooms=len(rooms.get(db,pid)["rooms"]))
-                results.append(p)
-        return jsonify(results)
+    with database(write=True) as db:
+        p=next((p for p in db.all("SELECT * FROM projects") if sandbox_reset.eligible(p)),None)
+        if not p:
+            abort(404)
+        pid=p["id"]
+        db.lock(pid)
+        if db.one("SELECT id FROM sandbox_backups WHERE project=?",(pid,)):
+            abort(409)
+        data=sandbox_reset.inspect(db,p)
+        if data["rooms"]!=52 or data["counts"]!={"schedule":8} or p["phase"]!="Design":
+            abort(409)
+        sandbox_reset.reset(db,pid,"sandbox maintenance",data["stamp"])
+        result=sandbox_reset.inspect(db,db.one("SELECT * FROM projects WHERE id=?",(pid,)))
+        return jsonify(pid=pid,counts=result["counts"],rooms=result["rooms"],settings=len(result["settings"]))

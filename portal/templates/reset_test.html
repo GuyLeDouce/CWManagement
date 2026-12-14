@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block body %}
+<h1>Reset test project</h1>
+<section class="card"><h2>{{ project.name }}</h2>
+<p>This clears both Design and Build, including rooms, measurements, uploaded files, approvals, messages and financial history. The project returns to Design with eight default payment milestones.</p>
+<div class="label-pair"><span>Rooms and spaces</span><strong>{{ data.rooms }}</strong></div>
+{% for k,n in data.counts.items() %}<div class="label-pair"><span>{{ labels.get(k,k|title) }}</span><strong>{{ n }}</strong></div>{% endfor %}
+<p>Project details, members, pricing defaults, company templates and the catalog stay in place. A private backup is retained. There is no undo button.</p>
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="stamp" value="{{ data.stamp }}">
+<label>Type {{ project.name }} to confirm<input name="confirm" autocomplete="off" required></label>
+<div class="buttons"><a class="btn secondary" href="{{ url_for('manage_project',pid=project.id) }}">Cancel</a><button class="btn remove-scope">Reset test project</button></div></form></section>
+{% endblock %}

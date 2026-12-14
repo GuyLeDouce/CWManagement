@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS tokens (
     expires BIGINT NOT NULL, purpose TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sandbox_backups (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT NOT NULL, actor TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sandbox_files (
+    backup TEXT REFERENCES sandbox_backups(id) ON DELETE CASCADE, id TEXT, filename TEXT, mime TEXT, content BYTEA,
+    PRIMARY KEY(backup,id)
+);
 CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires BIGINT NOT NULL);
 """
 
