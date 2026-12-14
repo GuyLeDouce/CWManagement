@@ -48,7 +48,7 @@ def keep_space(endpoint, values):
 @app.before_request
 def load_user():
     g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
-    if request.endpoint in {"static", "health", "cost_review", "website_lead"}:
+    if request.endpoint in {"static", "health", "cost_replace", "website_lead"}:
         return
     g.app_logger = app.logger
     g.user = None
@@ -1429,7 +1429,7 @@ def edit_directory(section,pos):
             parsed = parse_item(raw,catalog_index(catalog))
         version = records.version(record)
         back = url_for("directory",section=section,**({"item":pos} if section=="specs" and not creating else {}),
-                       q=request.args.get("q") or None, **({k:request.args[k] for k in ("account","type","sort","page","item") if k in request.args} if section=="catalog" else {}))
+                       q=request.args.get("q") or None, **({k:request.args[k] for k in ("account","type","sort","page","item","category","sub") if k in request.args} if section=="catalog" else {}))
         if request.method=="POST":
             if version!=request.form.get("version"):
                 abort(409,"This record has changed. Reload before editing again.")
@@ -1726,16 +1726,57 @@ def hours(pid):
                 totals[r["title"]][int(r["status"]=="Approved")]+=r["data"]["hours"]
     return render_template("hours.html",project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])
 
-@app.post("/setup/catalog-review")
-def cost_review():
+@app.post("/setup/catalog-replace")
+def cost_replace():
     import hashlib
-    if not hmac.compare_digest(hashlib.sha256(request.get_data()).hexdigest(),"a55e1e8ebbda4927e2b667d9d45c9241957d2cd1b645a811014abefdf6ae60f5"):
+    raw=request.get_data()
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),"1118d4b3de387da040fe82cc8c8d02f8e4e59f6c03ab1ba5c75e7315d5aee141"):
         abort(404)
-    with database() as db:
-        rows=source(db,"catalog")
+    _,stamp,rows,links=json.loads(raw)
+    with database(write=True) as db:
+        if URL:
+            db.run("SELECT pg_advisory_xact_lock(8325616)")
+        catalog=source(db,"catalog")
         specs=source(db,"specs")
-        index=catalog_index(rows)
-        def cost_lines(item):
-            return [[l["name"],l.get("catalog_id",""),l.get("price")] for l in parse_item(item,index)["lines"]]
-        return jsonify(catalog=[r[:5] for r in rows],stamp=records.version([rows,specs]),
-                       specs=[[[r[0],r[1],cost_lines(r)] for r in t["items"]] for t in specs])
+        if records.version([catalog,specs])!=stamp or source(db,"before_catalog_3level"):
+            abort(409)
+        records.save(db,"before_catalog_3level",dict(catalog=catalog,specs=specs))
+        index=catalog_index(catalog)
+        cursor=iter(links)
+        for template in specs:
+            for item in template["items"]:
+                lines=parse_item(item,index)["lines"]
+                if not lines:
+                    continue
+                if len(item)==3:
+                    item.append({})
+                mapped=[]
+                fallback={}
+                for line in lines:
+                    ref,price,code=next(cursor)
+                    if ref:
+                        name=rows[int(ref)][0]
+                    else:
+                        name=line["name"]
+                        fallback[name]=dict(code=code,price=price,unit=line.get("unit",""),cost_type=line.get("cost_type",""))
+                    mapped.append([name,ref])
+                item[3].update(links=mapped,retained_costs=fallback)
+        if next(cursor,None) is not None:
+            abort(400)
+        records.save(db,"catalog",rows)
+        records.save(db,"specs",specs)
+        saved=source(db,"catalog")
+        stored=source(db,"specs")
+        index=catalog_index(saved)
+        check=[line for t in stored for item in t["items"] for line in parse_item(item,index)["lines"]]
+        if saved!=rows or len(check)!=len(links):
+            abort(400)
+        for line,(ref,price,code) in zip(check,links):
+            if ref:
+                expected=catalog_line(int(ref),rows[int(ref)])
+                if any(line[k]!=expected[k] for k in ("name","code","price","catalog_id")):
+                    abort(400)
+            elif (line["price"],line["code"])!=(price,code):
+                abort(400)
+        return jsonify(items=len(saved),templates=len(stored),lines=len(check),linked=sum(bool(l.get("catalog_id")) for l in check),
+                       coded=sum(bool(l.get("code")) for l in check),blank=sum(not r[1] for r in saved))

@@ -10,15 +10,16 @@
 <section class="card">
 <form class="catalog-controls" data-live-catalog>
 <label>Description or code<input type="search" name="q" autocomplete="off" placeholder="Try framing, stud or 0500" value="{{ request.args.get('q','') }}"></label>
+{% if library.categories %}{% for k,label,opts in [('category','Category',library.categories),('sub','Subcategory',library.subs)] %}<label>{{ label }}<select name="{{ k }}"><option value="">All</option>{% for opt in opts %}<option {{ 'selected' if args.get(k)==opt }}>{{ opt }}</option>{% endfor %}</select></label>{% endfor %}{% endif %}
 <label>Cost type<select name="type"><option value="">All types</option>{% for t in library.types %}<option {{ 'selected' if args.get('type')==t }}>{{ t }}</option>{% endfor %}</select></label>
 <label>Sort by<select name="sort"><option value="">Description</option><option value="code" {{ 'selected' if args.get('sort')=='code' }}>Item code</option></select></label>
 {% for k in ['account','item'] if args.get(k) %}<input type="hidden" name="{{ k }}" value="{{ args[k] }}"><strong>{{ 'Accounting' if k=='account' else 'Item' }} code · {{ args[k] if args[k]!='_' else 'Unassigned' }}</strong>{% endfor %}
 <button class="btn">Search</button><a class="btn secondary" href="{{ url_for('directory',section='catalog') }}">Reset</a></form>
 <div id="catalog-page">
 <p aria-live="polite">{{ library.count }} matches · Page {{ library.page }} of {{ [1,(library.count+49)//50]|max }} · Search words in any order, including trade partners and tags.</p>
-<div class="table-scroll"><table class="cost-library"><thead><tr><th>Item code</th><th>Description</th><th>Unit cost</th><th>Unit</th><th>Cost type</th><th>Accounting code</th></tr></thead>
-<tbody>{% for i,number,desc,r,rank in library.results %}<tr><td><b>{{ number or '—' }}</b></td><td><a href="{{ url_for('edit_directory',section='catalog',pos=i,q=query,sort=args.get('sort'),type=args.get('type'),page=library.page,account=args.get('account'),item=args.get('item')) }}">{{ desc }}</a><small>{{ [r[5],r[6]]|select|join(' · ') }}</small></td><td>{{ r[1] or 'Review' }}</td><td>{{ r[2] }}</td><td>{{ r[3] }}</td><td>{{ r[4] or '—' }}</td></tr>
-{% else %}<tr><td colspan="6">No matches. Try fewer words or reset the filters.</td></tr>{% endfor %}</tbody></table></div>
+<div class="table-scroll"><table class="cost-library"><thead><tr><th>Item code</th><th>Code description</th><th>Item description</th><th>Unit cost</th><th>Unit</th><th>Cost type</th><th>Accounting code</th></tr></thead>
+<tbody>{% for i,number,desc,r,rank in library.results %}<tr><td><b>{{ number or '—' }}</b></td><td>{{ r[9] }}<small>{{ r[7:9]|join(' / ') }}</small></td><td><a href="{{ url_for('edit_directory',section='catalog',pos=i,q=query,sort=args.get('sort'),type=args.get('type'),page=library.page,category=args.get('category'),sub=args.get('sub'),account=args.get('account'),item=args.get('item')) }}">{{ desc }}</a><small>{{ [r[5],r[6]]|select|join(' · ') }}</small></td><td>{{ r[1] or 'Review' }}<small>{{ r[10] }}</small></td><td>{{ r[2] }}</td><td>{{ r[3] }}</td><td>{{ r[4] or '—' }}</td></tr>
+{% else %}<tr><td colspan="7">No matches. Try fewer words or reset the filters.</td></tr>{% endfor %}</tbody></table></div>
 <div class="buttons">{% for offset,label in [(-1,'Previous'),(1,'Next')] if (offset==-1 and library.page>1) or (offset==1 and library.page*50<library.count) %}<a class="btn secondary" href="{{ url_for('directory',section='catalog',**dict(args,page=library.page+offset)) }}">{{ label }}</a>{% endfor %}</div></div>
 </section>
 {% endif %}

@@ -22,6 +22,7 @@ def picker(rows):
     for i,r in enumerate(rows):
         line=catalog_line(i,r)
         line["number"],line["description"]=split_name(r[0])
+        line["context"]=" · ".join(dict.fromkeys(r[7:10]))
         result.append(line)
     return sorted(result,key=lambda x:natural(x["description"]))
 
@@ -29,6 +30,8 @@ def catalog_view(rows,args):
     groups=defaultdict(list)
     types=set()
     found=[]
+    categories=set()
+    subs=set()
     words=re.findall(r'\w+',args.get("q","").casefold())
     for i,r in enumerate(rows):
         number,desc=split_name(r[0])
@@ -36,7 +39,16 @@ def catalog_view(rows,args):
         if r[3]:
             types.add(r[3])
         for key,value in (("item",number),("account",accounting)):
-            groups[key,value].append((desc,i))
+            groups[key,value].append((" · ".join(dict.fromkeys([*r[7:10],desc])),i))
+        category,sub=r[7:9] if len(r)>9 else ("","")
+        if category:
+            categories.add(category)
+        if args.get("category") and args["category"]!=category:
+            continue
+        if sub:
+            subs.add(sub)
+        if args.get("sub") and args["sub"]!=sub:
+            continue
         if args.get("type") and args["type"]!=r[3]:
             continue
         if any(args.get(key) and args[key]!=(value or "_") for key,value in (("item",number),("account",accounting))):
@@ -49,4 +61,4 @@ def catalog_view(rows,args):
     found.sort(key=lambda x:((not x[1],natural(x[1])) if by_code else (x[4],),natural(x[2])))
     page=max(1,min(args.get("page",1,type=int),max(1,(len(found)+49)//50)))
     codes=sorted(groups.items(),key=lambda x:(x[0][0]!="item",not x[0][1],natural(x[0][1])))
-    return dict(results=found[(page-1)*50:page*50],count=len(found),page=page,codes=codes,types=sorted(types))
+    return dict(categories=sorted(categories),subs=sorted(subs),results=found[(page-1)*50:page*50],count=len(found),page=page,codes=codes,types=sorted(types))

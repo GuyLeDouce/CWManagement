@@ -73,7 +73,7 @@ def edit_item(record, pos, catalog):
             continue
         if ref and (not ref.isdigit() or int(ref)>=len(catalog) or catalog[int(ref)][0]!=name):
             raise ValueError("A catalog name changed. Reload and select the line again.")
-        if not ref:
+        if not ref and not (len(raw)>3 and name in raw[3].get("retained_costs",{})):
             matches = index.get(" ".join(name.casefold().split()),[])
             if len(matches)==1:
                 ref = str(matches[0][0])
@@ -93,6 +93,9 @@ def edit_item(record, pos, catalog):
     if item_type not in {"Specification","Selection","Actual cost allowance"}:
         raise ValueError("Choose an item type.")
     fields.update(type=item_type,links=links,options=options,formulas=formulas)
+    if len(raw)>3 and raw[3].get("retained_costs"):
+        fields["retained_costs"]={name:raw[3]["retained_costs"][name] for name,ref in links
+                                  if not ref and name in raw[3]["retained_costs"]}
     record["items"][pos:pos+1] = [[required(form["category"]),required(form["title"]),raw[2],fields]]
 
 
@@ -140,6 +143,9 @@ def edit(db, section, rows, pos, item, catalog):
                 values[1] = f"{cents/100:.2f}"
             if record[0]!=values[0]:
                 preserve_links(db,rows)
+            if len(record)>9 or any(form.get(k) for k in ("category","sub","code_label")):
+                extra=[form.get(k,record[j] if len(record)>j else "").strip() for j,k in enumerate(("category","sub","code_label"),7)]
+                values.extend(extra+["Edited" if record[1]!=values[1] or len(record)<11 else record[10]])
         record = values
     else:
         if section=="schedules":

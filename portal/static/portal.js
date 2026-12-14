@@ -46,7 +46,7 @@ if (catalogSource) {
     results.replaceChildren();
     const terms = searchWords(query.value);
     const matches = catalog.filter(line => {
-      const text = [line.name, line.unit, line.code, line.vendor, line.tags, line.cost_type].join(' ').toLowerCase();
+      const text = [line.name, line.context, line.unit, line.code, line.vendor, line.tags, line.cost_type].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
     const count = document.createElement('p');
@@ -56,7 +56,7 @@ if (catalogSource) {
       const choose = document.createElement('button');
       choose.className = 'list-row linked';
       const price = line.price === null ? 'Review price' : '$' + (line.price / 100).toFixed(2);
-      for(const text of [line.number||'—',line.description,[price,line.unit,line.code,line.vendor].filter(Boolean).join(' · ')]){
+      for(const text of [line.number||'—',[line.description,line.context].filter(Boolean).join(" · "),[price,line.unit,line.code,line.vendor].filter(Boolean).join(' · ')]){
         const part=document.createElement('span');
         part.textContent=text;
         choose.append(part);
@@ -116,16 +116,23 @@ if (tasks) {
 document.querySelectorAll('[data-filter-scope],[data-library-search]').forEach(field=>{
   const rows=Array.from(document.querySelectorAll('[data-scope-item],[data-library-row]'),
     row=>[row,(row.textContent+' '+(row.dataset.terms||'')).toLowerCase()]);
+  const review=document.querySelector('[data-review-costs]');
+  let pendingOnly=false;
+  review?.addEventListener('click',()=>{
+    pendingOnly=!pendingOnly;
+    review.textContent=pendingOnly?'Show all items':'Show items needing a match';
+    filter();
+  });
   const filter=()=>{
     const words=searchWords(field.value);
     let visible=0;
     for(const [row,text] of rows){
-      row.hidden=!words.every(word=>text.includes(word));
+      row.hidden=(pendingOnly&&!row.hasAttribute("data-unmatched"))||!words.every(word=>text.includes(word));
       if(!row.hidden) visible++;
     }
     document.querySelectorAll('[data-library-group]').forEach(group=>{
       group.hidden=!group.querySelector('[data-scope-item]:not([hidden]),[data-library-row]:not([hidden])');
-      group.open=!!words.length || !field.hasAttribute('data-filter-scope');
+      group.open=pendingOnly || !!words.length || !field.hasAttribute('data-filter-scope');
     });
     document.querySelectorAll('[data-type-heading]').forEach(h=>{
       let el=h.nextElementSibling;
@@ -140,7 +147,12 @@ document.querySelectorAll('[data-filter-scope],[data-library-search]').forEach(f
 const liveCatalog=document.querySelector('[data-live-catalog]');
 if(liveCatalog){
   let timer,controller;
-  liveCatalog.addEventListener('input',()=>{
+  liveCatalog.addEventListener('input',event=>{
+    if(event.target.name==='category'){
+      liveCatalog.elements.sub.value='';
+      liveCatalog.requestSubmit();
+      return;
+    }
     clearTimeout(timer);
     controller?.abort();
     controller=new AbortController();

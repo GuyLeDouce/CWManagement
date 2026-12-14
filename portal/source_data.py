@@ -32,11 +32,11 @@ def catalog_index(rows):
 
 def catalog_line(i, row):
     try:
-        price = integer_money(row[1].replace("$","").replace(",","").strip())
+        price = integer_money(row[1].replace("$","").replace(",","").strip()) if row[1].strip() else None
     except ValueError:
         price = None
     return dict(name=row[0], price=price, quantity="", total=0, unit=row[2],
-                cost_type=row[3], code=row[4], vendor=row[5], tags=row[6], catalog_id=str(i))
+                cost_type=row[3], code=(row[0].split(" - ",1)[0] if len(row)>9 and " - " in row[0] else row[4]), vendor=row[5], tags=row[6], catalog_id=str(i))
 
 def parse_item(item, index):
     category, title, raw = item[:3]
@@ -71,10 +71,14 @@ def parse_item(item, index):
     if len(item)>3:
         custom = item[3]
         by_id = {str(i):row for group in index.values() for i,row in group}
-        result.update({k:v for k,v in custom.items() if k!="links"})
+        result.update({k:v for k,v in custom.items() if k not in {"links","retained_costs"}})
         result["lines"] = [catalog_line(int(ref),by_id[ref]) if ref in by_id else
                            dict(name=name,quantity="",total=0,price=None,unit="",code="",cost_type="",review="Choose catalog line")
                            for name,ref in custom["links"]]
+        for line in result["lines"]:
+            retained=custom.get("retained_costs",{}).get(line["name"])
+            if retained and not line.get("catalog_id"):
+                line.update(retained,review="Review match")
         for line,formula in zip(result["lines"],custom.get("formulas",[])):
             line["formula"]=formula
     return result
