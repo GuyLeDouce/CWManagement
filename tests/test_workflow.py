@@ -109,6 +109,9 @@ class PortalWorkflow(unittest.TestCase):
         self.act(one, pid, spec, "choose", option="0")
         self.act(owner, pid, spec, "release")
         self.assertIn(b"An accepted Client Request is required", owner.get(f"/p/{pid}/r/{spec}").data)
+        mismatch = self.add(owner,pid,"change","Wrong amount",source="Selections",spec_id=spec,estimate_amount="1",tax="13")
+        self.act(owner,pid,mismatch,"issue")
+        self.assertEqual(one.get(f"/p/{pid}/r/{mismatch}").status_code,404)
         change = self.add(owner, pid, "change", "Fixture upgrade", source="Selections",
                           spec_id=spec, estimate_amount="400", tax="13")
         self.act(owner, pid, change, "issue")
@@ -231,6 +234,32 @@ class PortalWorkflow(unittest.TestCase):
                 with self.assertRaises(smtplib.SMTPAuthenticationError):
                     smtp_connection()
                 self.assertEqual(smtp.call_count, 1)
+
+    def test_measurements(self):
+        import re
+        from portal.estimating import quantity
+        self.assertEqual(quantity("ceil([Gross area]*1.10/32)",{"Gross area":"1500"}),"52")
+        self.assertEqual(quantity("[Width]*2",{"Width":""}),"")
+        for invalid in ("1/0","2**20","[Unknown]","x()","3-10"):
+            with self.assertRaises(ValueError):
+                quantity(invalid,{})
+        c=self.login("owner@example.test","owner-test-password")
+        path=self.post(c,"/projects",{"name":"Pricing pilot","closeout":"10000"}).location
+        pid=path.split("/")[-1]
+        rid=self.add(c,pid,"estimate","Floor",category="0100",lines="Panels",lines_price="30",lines_quantity="",pricing="Markup",rate="0")
+        url=path+"/worksheet"
+        def form(v):
+            page=c.get(url)
+            stamp=re.search(rb'name="version" value="([a-f0-9]+)"',page.data)[1].decode()
+            return {"param":"Area","value":v,"tax":"13","area":"1500","version":stamp,
+                    "q"+rid:"ceil([Area]/32)","p"+rid:"30","n"+rid:"Panels","apply_rates":"on","site":"10"}
+        payload=form("1500")
+        self.assertEqual(self.post(c,url,payload,200).json["lines"][0][0],"47")
+        with database() as db:
+            self.assertEqual(entries(db,pid,"estimate")[0]["data"]["cost"],0)
+        self.assertEqual(self.post(c,url,dict(payload,save="yes"),200).json["summary"]["sell"],"$1,551.00")
+        self.post(c,url,payload,409)
+        self.assertEqual(self.post(c,url,form("1600"),200).json["lines"][0][0],"50")
 
     def test_private_import(self):
         from portal.source_data import prepare

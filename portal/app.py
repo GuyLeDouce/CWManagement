@@ -21,6 +21,7 @@ from .domain import (create_draw_schedule, draft_invoice, entries, entry, financ
                      integer_money, milestone_amounts, money, now, prorate, uid, update, visible)
 from .domain import SCOPED, account as record_account
 from .layouts import apply_layout, layouts, FAMILIES
+from .estimating import FEES, calculate, price_line, quantity
 from .pdf_export import proposal_pdf
 from .weather import latest_observation
 
@@ -66,7 +67,7 @@ def load_user():
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
-    if not g.user and not (request.blueprint == "auth" or request.endpoint == "help_page"):
+    if not g.user and not (request.blueprint == "auth" or request.endpoint in {"help_page","seed_measurements"}):
         return redirect(url_for("auth.login"))
 
 @app.after_request
@@ -244,15 +245,7 @@ def read_fields(db, kind, project, old=None):
             if option["cost_lines"] and option["price"] is None:
                 option["price"] = sum(line["total"] for line in option["cost_lines"])
     if kind == "estimate":
-        base = sum(x["total"] for x in payload["lines"])
-        rate = payload["rate"]
-        if payload["pricing"] == "Margin" and rate == 10000:
-            raise ValueError("Margin must be below 100%.")
-        payload["cost"] = base
-        payload["sell"] = (int((Decimal(base) * 10_000 / (10_000 - rate)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
-                           if payload["pricing"] == "Margin" else base + prorate(base, rate))
-        for key in ("architectural","interior","administration","operations","management"):
-            payload["sell"] += prorate(base, payload[key])
+        calculate(payload)
     if kind == "change":
         if payload["lines"]:
             payload["estimate_amount"] = sum(line["total"] for line in payload["lines"])
@@ -368,7 +361,7 @@ def project_home(pid):
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
     return render_template("home.html", project=project, finance=finances, combined=combined, schedule=schedule,
-                           actions=actions[:8], updates=updates, photos=photos,
+                           actions=actions, updates=updates, photos=photos,
                            may_authorize=role in settings["construction_roles"],
                            early_due=bool(project["due"] and project["due"] <= now()[:10] and not project["construction_authorized"]))
 
@@ -482,7 +475,7 @@ def budget_totals(db, pid):
         data = row["data"]
         category = data.get("category") or "Unallocated"
         if row["kind"] == "change" and row["status"] == "Accepted":
-            totals[category]["changes"] += data["total"]
+            totals[category]["changes"] += data.get("internal_delta",0)
         if row["kind"] == "po" and row["status"] in {"Issued", "Acknowledged", "Delivered"}:
             orders[row["id"]] = (category, data["amount"])
             totals[category]["committed"] += data["amount"]
@@ -578,6 +571,14 @@ def form_record(pid, kind=None, identifier=None):
                 title = read_title()
                 body = read_text("body")
                 payload = read_fields(db, kind, pid, row["data"] if row else None)
+                if row and kind=="spec" and row["data"].get("linked_estimate"):
+                    for field in ("lines","allowance"):
+                        payload[field]=row["data"][field]
+                if row and kind=="estimate":
+                    previous=row["data"]["lines"]
+                    for line,old in zip(payload["lines"],previous):
+                        if line["name"]==old["name"] and line["quantity"]==old["quantity"]:
+                            line.update(formula=old.get("formula",""),note=old.get("note",""))
                 audience, partner = set_record_visibility(db, pid, kind)
                 if kind == "schedule":
                     schedule_checks(db, pid, payload, identifier)
@@ -604,6 +605,8 @@ def form_record(pid, kind=None, identifier=None):
                         status = "Published"
                     identifier = insert(db, pid, kind, title, g.user["id"], status=status, audience=audience,
                                         partner=partner, parent=link_record or None, body=body, data=payload)
+                if kind=="estimate":
+                    sync_scope(db,pid,entries(db,pid,"estimate"))
                 upload = request.files.get("upload")
                 if kind in {"file", "photo", "plan"}:
                     if upload and upload.filename:
@@ -618,7 +621,7 @@ def form_record(pid, kind=None, identifier=None):
                 return redirect(url_for("detail", pid=pid, identifier=identifier))
             default = {"fee": 150000, "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
             if kind == "proposal" and g.space == "build":
-                default.update(type="Opinion of Forecasted Costs", sections="Scope and allowances\nExclusions\nMilestone payments", fee=0)
+                default.update(tax=(source(db,f"sheet.{pid}.{g.space}") or {}).get("tax",1300),type="Opinion of Forecasted Costs", sections="Scope and allowances\nExclusions\nMilestone payments", fee=0)
             if kind == "change":
                 default = {"tax": 1300}
     except ValueError as error:
@@ -650,6 +653,8 @@ def form_record(pid, kind=None, identifier=None):
     if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
         members = []
     form_fields = [] if role == "client" and kind == "change" else fields_for(kind)
+    if kind=="spec" and row and row["data"].get("linked_estimate"):
+        form_fields=[f for f in form_fields if f[0] not in {"lines","allowance"}]
     if kind == "proposal":
         form_fields = [(key,label,mode,[v for v in choices if (v == "Opinion of Forecasted Costs") == (g.space == "build")] if key == "type" else choices)
                        for key,label,mode,choices in form_fields if key != "fee" or g.space == "design"]
@@ -780,7 +785,7 @@ def actions_for(row):
             actions["revision"] = "Copy to new draft"
         if kind in {"schedule", "todo", "warranty"} and status in {"Published", "Open"}:
             actions["complete"] = "Mark complete"
-        if kind == "spec" and status in {"Published", "Selected"} and data.get("options"):
+        if kind == "spec" and status in {"Published", "Selected"} and data.get("options") and not data.get("approved_change"):
             actions["choose"] = "Record client selection"
         if kind == "spec" and status in {"Selected", "Published"}:
             actions["release"] = "Release for ordering or work"
@@ -801,6 +806,7 @@ def actions_for(row):
             actions["sign"] = "Acknowledge OFC" if data["type"] == "Opinion of Forecasted Costs" else "Sign proposal"
         if kind == "change" and status == "Issued" and row["audience"] == "client":
             actions["accept"] = "Accept Client Request"
+            actions["decline"] = "Decline request"
         if kind == "spec" and status == "Published" and data.get("options"):
             actions["choose"] = "Confirm selection"
     if kind == "todo" and status == "Open" and g.user["id"] in {row["author"], row["partner"]}:
@@ -820,6 +826,11 @@ def sign_proposal(db, project, row):
     signed.append({"id": g.user["id"], "name": g.user["name"], "at": now()})
     if len(signed) < snapshot["signatures"]:
         return "Issued"
+    if row["data"].get("replaces"):
+        prior=entry(db,row["data"]["replaces"],project["id"])
+        if prior["status"]!="Signed" or prior["data"]["type"]!=snapshot["type"]:
+            raise ValueError("This revision no longer matches the active signed version.")
+        update(db,prior,status="Replaced")
     row["data"]["accepted_at"] = now()
     if snapshot["type"] == "Opinion of Forecasted Costs":
         db.run("UPDATE projects SET phase=? WHERE id=? AND phase=?", ("Pre-construction", project["id"], "Design"))
@@ -837,6 +848,8 @@ def act_record(db, project, row, action):
     data = row["data"]
     pid = project["id"]
     if action == "issue":
+        if row["kind"] == "change" and data.get("source")=="Selections":
+            verify_delta(db,pid,row)
         if row["kind"] == "proposal":
             issue_proposal(db, project, row)
         return "Issued"
@@ -854,7 +867,12 @@ def act_record(db, project, row, action):
         if read_text("confirm_signature") != "yes":
             raise ValueError("Confirm that you intend to sign this proposal.")
         return sign_proposal(db, project, row)
+    if action == "decline":
+        data.update(declined_by=g.user["name"],declined_at=now())
+        return "Declined"
     if action == "accept":
+        if data.get("source")=="Selections":
+            verify_delta(db,pid,row)
         data["accepted_at"] = now()
         data["accepted_by"] = g.user["id"]
         data["accepted_name"] = g.user["name"]
@@ -866,6 +884,7 @@ def act_record(db, project, row, action):
             raise ValueError("Choose a published selection option.")
         data.setdefault("decisions", []).append(dict(option=choices[index]["name"], by=g.user["name"],
                                                      at=now(), delegated=g.user["role"] in MANAGEMENT))
+        data["decision_id"] = uid()
         data["choice"] = index
         data["chosen_at"] = now()
         data["chosen_by"] = g.user["name"]
@@ -877,6 +896,10 @@ def act_record(db, project, row, action):
             raise ValueError("Confirm a selection before releasing this item.")
         if data.get("needs_approval") and not any(
             change["data"].get("spec_id") == row["id"] and change["status"] == "Accepted"
+            and change["data"].get("source")=="Selections"
+            and change["data"].get("decision_id")==data.get("decision_id")
+            and choices_price(data) is not None
+            and change["data"].get("estimate_amount")==choices_price(data)-data["allowance"]
             and change["data"].get("accepted_at", "") >= data.get("chosen_at", "")
             for change in entries(db, pid, "change")
         ):
@@ -915,6 +938,10 @@ def record_action(pid, identifier):
             if action == "revision":
                 preserved = {key: value for key, value in row["data"].items()
                              if key not in {"snapshot", "signed", "decisions", "layout_row", "accepted_at", "choice", "chosen_at", "chosen_by", "on_behalf", "needs_approval", "released_at", "released_by"}}
+                if row["kind"]=="proposal":
+                    preserved["replaces"]=row["id"] if row["status"]=="Signed" else preserved.get("replaces")
+                for key in ("approved_change","decision_id"):
+                    preserved.pop(key,None)
                 copy = insert(db, pid, row["kind"], row["title"] + " · revision", g.user["id"],
                               audience=row["audience"], partner=row["partner"], body=row["body"], data=preserved)
                 return redirect(url_for("form_record", pid=pid, identifier=copy))
@@ -936,10 +963,21 @@ def comment(pid, identifier):
         if not content:
             abort(400, "Enter a comment.")
         audience = "internal"
+        recipient=None
+        channel=read_text("channel")
+        if parent["kind"]!="message":
+            if g.user["role"] in PARTNERS:
+                recipient=g.user["id"]
+                audience="assigned"
+            elif g.user["role"] in MANAGEMENT and channel=="trade" and parent["partner"]:
+                recipient=parent["partner"]
+                audience="assigned"
+            elif (g.user["role"]=="client" or (g.user["role"] in MANAGEMENT and channel=="client")) and parent["audience"] in {"client","shared"}:
+                audience="client"
         if parent["kind"] == "message" and g.user["role"] in MANAGEMENT | {"client"}:
             audience = parent["audience"]
         insert(db, pid, "comment", g.user["name"], g.user["id"], status="Posted", audience=audience,
-               parent=identifier, body=content, partner=(parent["partner"] or parent["author"]) if parent["kind"] in {"message", "bid", "po"} else None,
+               parent=identifier, body=content, partner=(parent["partner"] or parent["author"]) if parent["kind"]=="message" else recipient,
                data={"from_role": g.user["role"]})
     return redirect(url_for("detail", pid=pid, identifier=identifier))
 
@@ -1171,7 +1209,14 @@ def apply_starter(pid, kind):
         with database(write=True) as db:
             project_access(db, pid)
             db.lock(pid)
-            count = apply_layout(db, pid, g.user["id"], kind, read_text("layout"))
+            keys=request.form.getlist("layout")
+            count=0
+            for key in dict.fromkeys(keys):
+                count+=apply_layout(db,pid,g.user["id"],kind,key)
+                if kind=="estimate" and key.startswith("source-") and request.form.get("scope"):
+                    count+=apply_layout(db,pid,g.user["id"],"spec",key)
+            if kind in {"estimate","spec"}:
+                sync_scope(db,pid,entries(db,pid,"estimate"))
         flash(f"{count} drafts added. Existing items were preserved.", "success")
     except ValueError as error:
         flash(str(error), "error")
@@ -1241,3 +1286,133 @@ def edit_directory(section,pos):
     return render_template("record_edit.html",section=section,meta=DIRECTORY[section],record=record,
                            parsed=parsed,version=version,options=options,back=back,
                            creating=creating or (item is not None and item==len(record["items"])))
+
+def choices_price(data):
+    if "choice" in data:
+        return data["options"][data["choice"]].get("price")
+
+
+def verify_delta(db,pid,row):
+    change=row["data"]
+    if not change.get("spec_id"):
+        raise ValueError("Choose a selection first.")
+    spec=entry(db,change["spec_id"],pid)
+    data=spec["data"]
+    price=choices_price(data)
+    if spec["kind"]!="spec" or spec["status"]!="Selected" or price is None or record_account(spec)!=g.space:
+        raise ValueError("Confirm a priced selection in this workspace first.")
+    if price-data["allowance"]!=change["estimate_amount"]:
+        raise ValueError("The request must equal the selected price less its allowance, before tax.")
+    if change.get("decision_id",data.get("decision_id"))!=data.get("decision_id") or data.get("approved_change"):
+        raise ValueError("Selection changed or already approved. Review the current decision.")
+    change["decision_id"]=data.get("decision_id")
+    if row["status"]=="Issued":
+        data["approved_change"]=row["id"]
+        update(db,spec)
+
+@app.route("/setup/measurements",methods=["GET","POST"])
+def seed_measurements():
+    if request.method=="GET":
+        return render_template("measure_transfer.html")
+    import hashlib
+    raw=request.form.get("measurements","")
+    if hashlib.sha256(raw.encode()).hexdigest()!="7e356df7e9da6c2159d715a2995e915d71e403607a4c18ad4fbf339d58a2b8c6":
+        abort(400)
+    with database(write=True) as db:
+        db.run("INSERT INTO settings(key,value) VALUES('directory.measurements',?) ON CONFLICT(key) DO NOTHING",(raw,))
+        saved=source(db,"measurements")
+        return jsonify(templates=len(saved),measurements=sum(map(len,saved.values())))
+
+def sheet_state(db,pid):
+    key=f"sheet.{pid}.{g.space}"
+    state=source(db,key) or {"values":{},"area":"","tax":1300,"history":[]}
+    library=source(db,"measurements") or {}
+    rows=entries(db,pid,"estimate")
+    rows.sort(key=lambda r:(r["data"].get("source_name",""),r["data"].get("sequence",999),r["title"]))
+    for r in rows:
+        for name in library.get(r["data"].get("source_name"),[]):
+            state["values"].setdefault(name,"")
+    return key,state,library,rows
+
+def sync_scope(db,pid,rows):
+    groups={r["data"]["layout_row"]:r for r in rows if r["data"].get("layout_row","").startswith("source-")}
+    for spec in entries(db,pid,"spec"):
+        data=spec["data"]
+        group=groups.get(data.get("layout_row"))
+        if not group or spec["status"]!="Draft":
+            continue
+        if not data.get("linked_estimate") and (data.get("allowance") or any(l.get("quantity") for l in data.get("lines",[]))):
+            continue
+        estimate=group["data"]
+        data.update(lines=estimate["lines"],allowance=estimate["sell"],linked_estimate=group["id"])
+        update(db,spec)
+
+@app.route("/p/<pid>/worksheet",methods=["GET","POST"])
+def worksheet(pid):
+    require_role(FINANCE)
+    with database(write=request.method=="POST") as db:
+        project=project_access(db,pid)
+        if request.method=="POST":
+            db.lock(pid)
+        key,state,library,rows=sheet_state(db,pid)
+        version=records.version([state,rows])
+        if request.method=="GET":
+            return render_template("worksheet.html",project=project,kind="estimate",rows=rows,state=state,
+                                   library=library,fees=FEES,version=version)
+        form=request.form
+        if version!=form.get("version"):
+            return jsonify(error="The estimate changed in another tab. Reload before saving."),409
+        try:
+            values={}
+            for name,amount in zip(form.getlist("param"),form.getlist("value"),strict=True):
+                name=name.strip()
+                if not name and not amount:
+                    continue
+                if not name or len(name)>180 or "[" in name or "]" in name or name in values:
+                    raise ValueError("Use unique measurement names without brackets.")
+                values[name]=format(read_decimal(amount),"f") if amount else ""
+            for group in form.getlist("library"):
+                for name in library.get(group,[]):
+                    values.setdefault(name,"")
+            area=read_decimal(form["area"]) if form.get("area") else 0
+            tax=integer_money(form["tax"])
+            if not 0<=tax<=10000:
+                raise ValueError("Check the tax percentage.")
+            before=sum(r["data"]["sell"] for r in rows)
+            result=[]
+            for row in rows:
+                data=row["data"]
+                rid=row["id"]
+                if form.get("apply_rates"):
+                    for k in FEES:
+                        if form.get(k):
+                            data[k]=integer_money(form[k])
+                            if not 0<=data[k]<=10000:
+                                raise ValueError("Enter percentages from 0 to 100.")
+                            compound=set(data.get("compound",[]))
+                            (compound.add if form.get(k+"_base") else compound.discard)(k)
+                            data["compound"]=sorted(compound)
+                for line,expr,price,note in zip(data["lines"],form.getlist("q"+rid),form.getlist("p"+rid),form.getlist("n"+rid),strict=True):
+                    try:
+                        price_line(line,expr.strip(),price,values)
+                        line["note"]=note[:500]
+                    except ValueError as e:
+                        raise ValueError(f'{row["title"]} · {line["name"]} — {e}')
+                    result.append([line["quantity"],money(line["total"])])
+                calculate(data)
+            after=sum(r["data"]["sell"] for r in rows)
+            cost=sum(r["data"]["cost"] for r in rows)
+            total=after+prorate(after,tax)
+            summary=dict(before=money(before),cost=money(cost),sell=money(after),total=money(total),
+                         delta=money(after-before),area=money(round(total/area)) if area else "—",
+                         missing=sum(not q for q,_ in result))
+            if form.get("save")=="yes":
+                state.update(values=values,area=str(area) if area else "",tax=tax)
+                state["history"]=([dict(at=now(),by=g.user["name"],**summary)]+state["history"])[:50]
+                records.save(db,key,state)
+                for row in rows:
+                    update(db,row)
+                sync_scope(db,pid,rows)
+            return jsonify(summary=summary,lines=result,groups=[money(r["data"]["sell"]) for r in rows])
+        except (ValueError,InvalidOperation,KeyError) as error:
+            return jsonify(error=str(error) or "Check the worksheet values."),400

@@ -89,7 +89,7 @@ def visible(row, user):
         return (role in MANAGEMENT or row["author"] == user["id"] or
                 (role == "client" and row["audience"] in {"client", "shared"}) or
                 (role in PARTNERS and row["partner"] == user["id"]) or
-                (role in CREW and row["data"].get("from_role") in MANAGEMENT | CREW))
+                (role in CREW and row["audience"]=="internal" and row["data"].get("from_role") in MANAGEMENT | CREW))
     if row["kind"] not in tabs(role):
         return False
     if role in MANAGEMENT:

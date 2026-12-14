@@ -30,3 +30,21 @@ h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(29px,4.2vw,47px);line-height:1.08;
 .catalog-picker input{width:100%;margin-top:8px}
 .catalog-picker button.list-row{background:white;border:0;border-bottom:1px solid #dce5ea;width:100%;text-align:left;cursor:pointer;color:inherit}
 .catalog-picker button.list-row:hover{background:#eef8f9}
+[hidden]{display:none!important}
+.cw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px;margin:14px 0}
+.cw-grid label,.cw-sheet .pair label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.cw-grid label.checkbox{display:flex;align-items:center}
+.cw-grid input:not([type=checkbox]),.cw-grid select{width:100%;min-width:0}
+.cw-sheet summary,.rollup summary{font-weight:700}
+.cw-scroll{max-height:64vh;overflow:auto}
+.cw-scroll thead th{position:sticky;top:0;background:var(--navy);color:white;z-index:2}
+.cw-scroll td,.cw-scroll th{padding:7px;font-size:13px;font-variant-numeric:tabular-nums}
+.cw-scroll td:first-child{position:sticky;left:0;background:white;z-index:1;min-width:190px;max-width:290px;white-space:normal}
+.cw-scroll input{padding:5px 7px;min-width:110px;width:100%;font-size:13px}
+.cw-scroll input.expr{min-width:216px}
+.cw-scroll .incomplete input.expr{background:#fff5df;border-color:#c08c33}
+.cw-sheet .card-head{gap:10px;flex-wrap:wrap}
+.cw-sheet .card-head>*{max-width:100%}
+.cw-sheet .cw-grid h2{margin:0}
+.cw-sheet button:disabled{opacity:.55}
+#sheet-status{font-weight:600;color:#006b74}

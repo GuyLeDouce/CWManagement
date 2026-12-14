@@ -113,3 +113,77 @@ document.querySelector('[data-filter-scope]')?.addEventListener('input', event =
     item.hidden = !item.textContent.toLowerCase().includes(search);
   }
 });
+
+document.querySelectorAll('[data-find]').forEach(input=>input.addEventListener('input',()=>{
+  const value=input.value.toLowerCase().trim();
+  document.querySelectorAll(input.dataset.find).forEach(row=>{
+    row.hidden=![row.textContent,...Array.from(row.querySelectorAll('input'),i=>i.value)].join(' ').toLowerCase().includes(value);
+  });
+}));
+document.querySelectorAll('[data-export]').forEach(button=>button.addEventListener('click',()=>{
+  const table=document.getElementById(button.dataset.export);
+  const csv=Array.from(table.rows).filter(r=>!r.hidden).map(r=>Array.from(r.cells,c=>{
+    let text=c.querySelector('input')?.value ?? c.innerText;
+    if (/^\s*[=+@-]/.test(text)&&!Number.isFinite(Number(text))) text="'"+text;
+    return '"'+text.replaceAll('"','""')+'"';
+  }).join(',')).join('\r\n');
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));
+  link.download='cedar-winds-'+table.id+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}));
+const sheet=document.getElementById('sheet');
+if(sheet){
+  const save=sheet.querySelector('#save-sheet'), status=sheet.querySelector('#sheet-status');
+  let last,timer,revision=0,dirty=false;
+  const preview=async(commit=false)=>{
+    const current=++revision;
+    save.disabled=true;
+    status.textContent=commit?'Saving…':'Calculating…';
+    const data=new FormData(sheet);
+    if(commit){data.set('save','yes');sheet.inert=true;}
+    try{
+      const res=await fetch(location.href,{method:'POST',body:data});
+      const result=await res.json();
+      if(current!==revision)return;
+      if(!res.ok)throw new Error(result.error);
+      if(commit){dirty=false;location.reload();return;}
+      sheet.querySelectorAll('[data-stat]').forEach(e=>e.textContent=result.summary[e.dataset.stat]);
+      sheet.querySelectorAll('[data-group]').forEach((e,i)=>e.textContent=result.groups[i]);
+      sheet.querySelectorAll('[data-line]').forEach((r,i)=>{
+        const [qty,total]=result.lines[i];
+        r.querySelector('[data-qty]').textContent=qty||'—';
+        r.querySelector('[data-total]').textContent=total;
+        r.classList.toggle('incomplete',qty==='');
+      });
+      status.textContent=dirty?'Preview · Save to update the estimate and linked draft allowances.':'Current estimate · Published documents are preserved.';
+      save.disabled=false;
+    }catch(e){status.textContent=e instanceof SyntaxError?'Could not calculate. Check your session and reload.':e.message;sheet.inert=false;}
+  };
+  const changed=()=>{dirty=true;revision++;save.disabled=true;clearTimeout(timer);timer=setTimeout(()=>preview(),400);};
+  sheet.addEventListener('input',e=>{if(e.target.name)changed();});
+  sheet.addEventListener('focusin',e=>{if(e.target.matches('.expr'))last=e.target;});
+  sheet.querySelector('#insert-param').addEventListener('change',e=>{
+    if(last&&e.target.value){
+      last.setRangeText('['+e.target.value+']',last.selectionStart,last.selectionEnd,'end');
+      last.focus();changed();
+    }else status.textContent='Click a quantity field first.';
+    e.target.selectedIndex=0;
+  });
+  sheet.addEventListener('paste',e=>{
+    if(!e.target.matches('.expr,.unit-cost'))return;
+    const cells=e.clipboardData.getData('text').trimEnd().split(/\r?\n/);
+    if(cells.length<2)return;
+    e.preventDefault();
+    const inputs=[...sheet.querySelectorAll('.'+e.target.className)].filter(x=>!x.closest('tr').hidden);
+    const start=inputs.indexOf(e.target);
+    if(start<0||start+cells.length>inputs.length||cells.some(c=>c.includes('\t')||(e.target.type==='number'&&!/^-?\d+(\.\d+)?$/.test(c)))){status.textContent='Paste one column within the visible lines.';return;}
+    cells.forEach((v,i)=>inputs[start+i].value=v);
+    changed();
+  });
+  sheet.addEventListener('submit',e=>{e.preventDefault();if(!save.disabled)preview(true);});
+  sheet.addEventListener('reset',e=>{e.preventDefault();dirty=false;location.reload();});
+  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+  preview();
+}
