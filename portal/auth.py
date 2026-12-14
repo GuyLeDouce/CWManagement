@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -56,14 +57,10 @@ def send_link(recipient, token, subject="Your Cedar Winds sign-in link"):
     with smtp_connection() as server:
         server.send_message(message)
 
-def smtp_connection():
-    host = os.environ["SMTP_HOST"].strip()
-    configured = os.getenv("SMTP_SECURE", "").strip().lower()
-    port = int(os.getenv("SMTP_PORT", "").strip() or ("465" if configured in {"true", "1"} else "587"))
-    secure = configured in {"true", "1"} if configured else port == 465
+def open_smtp(host, port, secure):
     context = ssl.create_default_context()
-    server = (smtplib.SMTP_SSL(host, port, timeout=8, context=context)
-              if secure else smtplib.SMTP(host, port, timeout=8))
+    server = (smtplib.SMTP_SSL(host, port, timeout=5, context=context)
+              if secure else smtplib.SMTP(host, port, timeout=5))
     try:
         if not secure:
             server.starttls(context=context)
@@ -74,6 +71,27 @@ def smtp_connection():
         server.close()
         raise
     return server
+
+def smtp_connection():
+    host = os.environ["SMTP_HOST"].strip()
+    configured = os.getenv("SMTP_SECURE", "").strip().lower()
+    port = int(os.getenv("SMTP_PORT", "").strip() or ("465" if configured in {"true", "1"} else "587"))
+    secure = configured in {"true", "1"} if configured else port == 465
+    candidates = [(port, secure)]
+    if port in {465, 587}:
+        candidates.extend(item for item in ((port, port == 465), (465, True), (587, False))
+                          if item not in candidates)
+    logger = logging.getLogger(__name__)
+    for index, (candidate_port, implicit) in enumerate(candidates):
+        try:
+            return open_smtp(host, candidate_port, implicit)
+        except smtplib.SMTPAuthenticationError:
+            raise
+        except (OSError, smtplib.SMTPException) as error:
+            logger.warning("SMTP connection on port %s (%s) failed: %s",
+                           candidate_port, "TLS" if implicit else "STARTTLS", type(error).__name__)
+            if index == len(candidates) - 1:
+                raise
 
 def log_smtp_failure(logger, error):
     logger.warning(

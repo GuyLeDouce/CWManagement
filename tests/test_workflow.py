@@ -1,5 +1,6 @@
 import io
 import os
+import smtplib
 import tempfile
 import unittest
 import hashlib
@@ -15,6 +16,7 @@ os.environ["CEDAR_OWNER_PASSWORD"] = "owner-test-password"
 os.environ["CEDAR_WEBSITE_LEAD_SECRET"] = "test-intake-key"
 
 from portal.app import app
+from portal.auth import smtp_connection
 from portal.db import database
 from portal.domain import entries, finance_view, now, uid
 
@@ -176,6 +178,20 @@ class PortalWorkflow(unittest.TestCase):
             from werkzeug.security import generate_password_hash
             db.run("UPDATE users SET password=? WHERE email=?",
                    (generate_password_hash("owner-test-password"), "owner@example.test"))
+
+    def test_alternate_smtp_connection_keeps_tls_and_host(self):
+        config = {"SMTP_HOST": "mail.example.test", "SMTP_PORT": "587", "SMTP_SECURE": "false"}
+        error = smtplib.SMTPServerDisconnected()
+        with patch.dict(os.environ, config):
+            with patch("portal.auth.open_smtp", side_effect=[error, object()]) as smtp:
+                smtp_connection()
+                self.assertEqual([call.args for call in smtp.call_args_list],
+                                 [("mail.example.test", 587, False), ("mail.example.test", 465, True)])
+            denied = smtplib.SMTPAuthenticationError(535, b"test authentication failure")
+            with patch("portal.auth.open_smtp", side_effect=denied) as smtp:
+                with self.assertRaises(smtplib.SMTPAuthenticationError):
+                    smtp_connection()
+                self.assertEqual(smtp.call_count, 1)
 
     def test_website_intake(self):
         client = app.test_client()
