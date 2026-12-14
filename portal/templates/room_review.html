@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Review takeoff</h1>
+<p>Only draft components change. Protected items have linked work or are locked. Overrides keep manually entered quantities and quoted lines. Missing prices and quantities are excluded from totals until completed.</p>
+{% set totals=namespace(old=0,new=0,missing=0) %}
+{% for label,changes in preview %}<section class="card rollup"><h2>{{ label }}</h2><div class="table-scroll"><table><thead><tr><th>Component</th><th>Action</th><th>Quantity</th><th>Before</th><th>After</th></tr></thead>
+{% for c in changes %}{% set before=c.old.data.sell if c.old else 0 %}{% set after=c.data.sell if c.data else 0 if c.action=='Remove' else before %}{% set totals.old=totals.old+before %}{% set totals.new=totals.new+after %}
+<tr><td>{{ c.name }}{% if c.duplicate %}<strong> · Check existing scope</strong>{% endif %}</td><td>{{ c.action }}</td><td>{% if c.data %}{% set l=c.data.lines[0] %}{{ l.quantity or 'Missing' }} {{ l.unit }}{% if l.price==none or not l.quantity %}{% set totals.missing=totals.missing+1 %} · {{ 'Price needed' if l.price==none else 'Measure' }}{% endif %}{% endif %}</td><td>{{ money(before) }}</td><td>{{ money(after) }}</td></tr>{% endfor %}</table></div></section>{% endfor %}
+<section class="card"><h2>Before tax · {{ money(totals.old) }} → {{ money(totals.new) }}</h2><p>Change {{ money(totals.new-totals.old) }} · {{ totals.missing }} incomplete lines</p>
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="intent" value="apply"><input type="hidden" name="digest" value="{{ digest }}"><label class="checkbox"><input type="checkbox" required>I checked shared work and existing scope for double counting.</label><div class="buttons"><a class="btn secondary" href="{{ url_for('room_home',pid=project.id,room=rid or none) }}">Cancel</a><button class="btn">Apply draft changes</button></div></form></section>
+{% endblock %}

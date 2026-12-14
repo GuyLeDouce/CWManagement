@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb">Company / Templates</div><h1>Room library</h1></div><a class="btn secondary" href="{{ url_for('directory',section='catalog') }}">Cost catalog</a></div>
+<div class="two-col"><section class="card"><h2>Room types</h2>
+<form class="template-load"><select name="kind">{% for k in lib.recipes|sort %}<option {{ 'selected' if k==roomtype }}>{{ k }}</option>{% endfor %}<option value="">New room type</option></select><button class="btn secondary">Open</button></form>
+<form method="post" action="{{ url_for('room_library',kind=roomtype) }}" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="intent" value="recipe">
+{% if roomtype %}<h3>{{ roomtype }}</h3>{% else %}<label>New room type<input required name="name"></label>{% endif %}
+<p>Choose the default components for new rooms.</p><div class="cw-grid">{% for n in lib.parts|sort %}<label class="checkbox"><input type="checkbox" name="parts" value="{{ n }}" {{ 'checked' if n in lib.recipes.get(roomtype,[]) }}>{{ n }}</label>{% endfor %}</div><button class="btn">Save room type</button></form></section>
+<section class="card"><h2>Shared components</h2><form class="template-load"><select name="part">{% for n in lib.parts|sort %}<option {{ 'selected' if n==part }}>{{ n }}</option>{% endfor %}<option value="">New component</option></select><button class="btn secondary">Open</button></form>
+{% set component=lib.parts.get(part,{}) %}
+<form method="post" action="{{ url_for('room_library',part=part) }}" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="intent" value="part">
+{% if part %}<h3>{{ part }}</h3>{% else %}<label>New component<input name="name" required></label>{% endif %}
+<label>Trade / category<input name="trade" value="{{ component.trade }}" required></label>
+<label>Specification text<textarea name="body" rows="4">{{ component.body }}</textarea></label>
+<label>Finish standard<select name="finish"><option value="">None</option>{% for n in finishes %}<option {{ 'selected' if component.finish==n }}>{{ n }}</option>{% endfor %}</select></label>
+<label class="checkbox"><input type="checkbox" name="selection" {{ 'checked' if component.selection }}>Selection with allowance</label>
+<label>Quantity formula<input name="expr" value="{{ component.expr }}" required></label>
+<details><summary>Measurement names</summary>{% for k,v in measures.items() %}<p>[{{ k }}] · {{ v }}</p>{% endfor %}<p>[trim] · Net perimeter LF</p></details>
+<label>Unit<input name="unit" required value="{{ component.unit }}"></label>
+<label>Find catalog item<input type="search" data-room-catalog placeholder="Code, name or room"></label>
+<label>Catalog link · use matching units<select name="ref" size="6"><option value="" {{ 'selected' if not component.ref }}>Manual unit cost</option>{% for r in catalog %}<option value="{{ loop.index0 }}" {{ 'selected' if component.ref==loop.index0|string }}>{{ r[0] }} · {{ r[2] }} · {{ r[1] or 'Review' }} · {{ r[7:10]|join(' / ') }}</option>{% endfor %}</select></label>
+<label>Manual unit cost before markup<input name="rate" type="number" step=".01" min="0" value="{{ component.rate }}" placeholder="Leave blank for pricing review"></label><button class="btn">Save component</button></form></section></div>
+{% endblock %}

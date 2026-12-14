@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% macro action(intent) %}{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><input type="hidden" name="intent" value="{{ intent }}">{% endmacro %}
+{% block body %}
+<div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('room_home',pid=project.id) }}">{{ project.name }} / Rooms & spaces</a>{% if room %} / {{ room.floor }}{% endif %}</div>
+<h1>{{ room.name if room else 'Rooms & spaces' }}</h1></div>
+{% if manage %}<div class="buttons"><a class="btn secondary" href="{{ url_for('room_library') }}">Room library</a>
+{% if cards %}<form method="post">{{ action('preview') }}<button class="btn">Review {{ 'room' if room else 'project' }} takeoff</button></form>{% endif %}</div>{% endif %}</div>
+{% if not room %}
+{% if manage %}
+{% if cards %}
+<section class="card rollup"><div class="card-head"><h2>{{ cards|length }} spaces · {{ money(cards.values()|sum(attribute='sell')) }} before tax</h2><a href="{{ url_for('module',pid=project.id,kind='estimate',by='room') }}">View room costs →</a></div><p>Only room costs are included here. {{ cards.values()|sum(attribute='missing') }} incomplete lines · {{ cards.values()|selectattr('pending')|list|length }} spaces awaiting takeoff review.</p>
+<details class="section-details"><summary>Quick measurements · all rooms</summary>
+<form method="post" class="stack">{{ action('grid') }}<p>Enter decimal feet, square feet and counts. The area override takes priority over length × width. Paste a rectangular block from Excel starting in any measurement cell.</p>
+<div class="table-scroll"><table id="room-grid"><thead><tr><th>Room</th>{% for k in grid %}<th>{{ measures[k] }}</th>{% endfor %}</tr></thead><tbody>
+{% for key,r in state.rooms.items() if r.floor!='General construction' %}<tr><th>{{ r.floor }} · {{ r.name }}</th>{% for k in grid %}<td><input type="number" step="any" min="0" aria-label="{{ r.name }} {{ k }}" name="{{ key }}_{{ k }}" value="{{ r.inputs.get(k,'') }}"></td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<button class="btn">Save measurements</button></form></details></section>{% endif %}
+<details class="card rollup" {{ 'open' if not cards }}><summary>Add rooms &amp; configure standards</summary><div class="card-head"><h2>Build the project</h2><a href="{{ url_for('ofc_workspace',pid=project.id) }}">OFC readiness →</a></div>
+<p>Set quantities by floor. Enter shared work once under General construction. Review room measurements before creating costs.</p>
+{% for floor in floors %}<details class="section-details"><summary>{{ floor }} · Add spaces</summary><form method="post" class="stack">{{ action('add') }}<input type="hidden" name="floor" value="{{ floor }}">
+{% for batch in [suggest[floor],lib.recipes|reject('in',suggest[floor])|list] %}{% if not loop.first %}<details><summary>All other room types</summary>{% endif %}
+<div class="room-counts">{% for k in batch %}<label>{{ k }}<input type="hidden" name="kind" value="{{ k }}"><input aria-label="{{ k }} quantity" name="qty_{{ k }}" type="number" min="0" max="80" placeholder="0"></label>{% endfor %}</div>{% if not loop.first %}</details>{% endif %}{% endfor %}
+<button class="btn">Add to {{ floor }}</button></form></details>{% endfor %}
+<details class="section-details"><summary>Finish standards</summary><p>Room overrides take priority, then floor standards, then whole-project standards. Review the takeoff to update draft descriptions.</p>
+{% for floor in ['All']+floors|list %}<details class="section-details"><summary>{{ 'Whole project' if floor=='All' else floor }}</summary><form method="post" class="stack">{{ action('standards') }}<input type="hidden" name="floor" value="{{ floor }}"><div class="cw-grid">{% for key in finishes %}<label>{{ key }}<input name="{{ key }}" value="{{ state.standards.get(floor,{}).get(key,'') }}"></label>{% endfor %}</div><button class="btn">Save standards</button></form></details>{% endfor %}</details></details>
+{% endif %}
+{% for d in drawings %}
+{% set mapped=state.plans|dictsort|selectattr('1.plan','equalto',d.id)|list %}
+{% if mapped|selectattr('0','in',cards)|list %}<details class="card rollup" open><summary>{{ d.title }} · Interactive plan</summary>
+<div class="room-plan"><img src="{{ url_for('download',pid=project.id,identifier=d.id,inline=1) }}" alt="{{ d.title }}">
+{% for k,spot in mapped if k in cards %}{% set c=cards[k] %}<a class="room-zone {{ 'late' if c.due else 'done' if c.count and c.selected==c.count else 'pending' if c.count else '' }}" data-coords="{{ spot.coords|join(',') }}" href="{{ url_for('room_home',pid=project.id,room=k) }}">{{ c.name }}</a>{% endfor %}</div>
+<small>Green · complete &nbsp; Amber · open decisions &nbsp; Red · due &nbsp; Blue · no decisions</small></details>{% endif %}{% endfor %}
+{% if not cards %}<p class="card">No rooms available yet. {{ 'Use a floor above to start.' if manage else 'Your rooms will appear as scope is published.' }}</p>{% else %}
+<label class="room-search">Find a room<input type="search" data-find=".room-card" placeholder="Search rooms or floors"></label>
+{% for floor in floors %}{% set group=cards.items()|selectattr('1.floor','equalto',floor)|list %}{% if group %}<h2>{{ floor }} · {{ group|length }}</h2><div class="room-grid">
+{% for k,c in group %}<a class="card room-card" href="{{ url_for('room_home',pid=project.id,room=k) }}"><small>{{ floor }}</small><h3>{{ c.name }}</h3>
+{% if c.count %}<progress max="{{ c.count }}" value="{{ c.selected }}"></progress><p>{{ c.selected }} / {{ c.count }} selections · {{ 'Due' if c.due else 'Complete' if c.selected==c.count else 'In progress' }}</p>{% else %}<p>{{ c.scope|length }} scope items</p>{% endif %}
+{% if manage %}<strong>{{ 'Takeoff pending' if c.pending else money(c.sell) ~ ' before tax' }}</strong>{% if c.missing %}<p>{{ c.missing }} incomplete lines</p>{% endif %}{% elif g.user.role=='client' and c.allowance %}<strong>{{ money(c.allowance) }} in allowances</strong>{% endif %}</a>{% endfor %}</div>{% endif %}{% endfor %}{% endif %}
+{% else %}
+{% set card=cards[rid] %}
+<section class="card rollup"><div class="card-head"><h2>{{ card.scope|length }} scope items · {{ card.selected }}/{{ card.count }} selections</h2>
+{% if manage %}<a href="{{ url_for('pricing_pack',pid=project.id,room=rid) }}">Request pricing →</a>{% endif %}</div>
+{% if manage %}<p>Estimate {{ money(card.sell) }} before tax · {{ card.costs|length }} cost groups · {{ card.missing }} incomplete lines{% if card.pending %} · Review pending changes{% endif %}</p>{% endif %}
+{% if manage or g.user.role=='client' %}<p>Included allowances · {{ money(card.allowance) }}</p>{% endif %}
+{% for r in card.scope|sort(attribute='title') %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=r.id) }}"><div><strong>{{ r.title }}</strong>{% if r.id in room.shared %} · Shared{% endif %}<br><small>{{ r.data.category }} · {{ r.data.type }} {{ r.data.due or '' }}</small></div><span class="status">{{ r.status }}</span></a>{% endfor %}
+{% if manage and card.costs %}<details><summary>Estimate groups</summary>{% for r in card.costs %}<a class="list-row linked" href="{{ url_for('worksheet',pid=project.id,_anchor='group-'+r.id) }}">{{ r.title }} · {{ money(r.data.sell) }}</a>{% endfor %}</details>{% endif %}</section>
+{% if manage %}
+<section class="card rollup"><form method="post" class="stack">{{ action('parameters') }}
+<div class="pair"><label>Room name<input required name="name" value="{{ room.name }}"></label><label>Template<input disabled value="{{ room.kind }}"></label></div>
+<div class="cw-grid">{% for key,title in [('area','Floor SF'),('ceiling','Ceiling SF'),('wall','Net walls SF'),('trim','Baseboard LF')] %}<div>{{ title }}<h2>{{ values[key] or '—' }}</h2></div>{% endfor %}</div>
+<details open><summary>Measurements & fixture counts</summary><p>Use decimal feet. Leave unknowns blank. Enter 0 for none. Deduct openings and trim gaps manually. Waste defaults to zero. Count doors in one room only.</p>
+<div class="cw-grid">{% for key,title in measures.items() %}<label>{{ title }}<input type="number" step="any" min="0" name="{{ key }}" value="{{ room.inputs.get(key,'') }}"></label>{% endfor %}</div></details>
+<div class="pair"><label>Shower system<select name="shower">{% for k in ['None','Tiled','Acrylic'] %}<option {{ 'selected' if k==room.shower }}>{{ k }}</option>{% endfor %}</select></label><label class="checkbox"><input type="checkbox" name="heated" {{ 'checked' if room.heated }}> Heated floor</label></div>
+<details><summary>Finish overrides</summary><div class="cw-grid">{% for k in finishes %}<label>{{ k }}<input name="finish_{{ k }}" value="{{ room.overrides.get(k,'') }}" placeholder="{{ defaults[k] or 'Inherit' }}"></label>{% endfor %}</div></details>
+<details><summary>Included components · {{ room.parts|length }}</summary><p>Shower and floor heat components are conditional. Uncheck anything already in general construction or another estimate.</p>
+<div class="cw-grid">{% for n in lib.parts %}<label class="checkbox"><input type="checkbox" name="parts" value="{{ n }}" {{ 'checked' if n in room.parts }}>{{ n }}</label>{% endfor %}</div></details>
+<button class="btn">Save room parameters</button><small>Then review the room takeoff above to apply it to the estimate.</small></form></section>
+{% if templates %}<details class="card rollup" {{ 'open' if master }}><summary>Bring in specifications from a company template</summary>
+<form method="get" class="template-load"><input type="hidden" name="room" value="{{ rid }}"><select name="source">{% for t in templates %}<option value="{{ loop.index0 }}" {{ 'selected' if t==master }}>{{ t.name }}</option>{% endfor %}</select><button class="btn secondary">Browse scope</button></form>
+{% if master %}<form method="post" class="stack">{{ action('import') }}<input type="hidden" name="library_version" value="{{ library_version }}"><p>Copies the original cost lines, options and descriptions. Exclude equivalent generated components to avoid overlap.</p><input type="search" data-find=".room-import" placeholder="Search template items">
+{% for item in master['items'] %}<div class="room-import"><label class="checkbox"><input type="checkbox" name="item" value="{{ loop.index0 }}">{{ item[0] }} · {{ item[1] }}</label></div>{% endfor %}<button class="btn">Add selected as private drafts</button></form>{% endif %}</details>{% endif %}
+<section class="card rollup"><details class="section-details"><summary>Attach existing scope</summary><form class="stack" method="post">{{ action('attach') }}<select name="spec">{% for s in specs %}<option value="{{ s.id }}">{{ s.data.room }} · {{ s.title }}</option>{% endfor %}</select><label class="checkbox"><input type="checkbox" name="shared">Show here as a shared reference only</label><button class="btn">Attach without duplicating costs</button></form>{% for s in card.scope if s.id in room.shared %}<form method="post">{{ action('unlink') }}<button class="text-button" name="spec" value="{{ s.id }}">Unlink shared {{ s.title }}</button></form>{% endfor %}</details>
+<details class="section-details"><summary>Link to a floor plan</summary><form method="post" class="stack" data-map-room>{{ action('map') }}
+<label>Published shared image<select name="plan"><option value="">Remove mapping</option>{% for d in drawings %}<option value="{{ d.id }}" data-image="{{ url_for('download',pid=project.id,identifier=d.id,inline=1) }}">{{ d.title }}</option>{% endfor %}</select></label><small>Publish a PNG or JPEG plan. Select it here, then drag a rectangle over this room.</small>
+<div class="room-plan" hidden><img alt="Map this room"><span class="room-zone"></span></div>{% for key in ['x','y','w','h'] %}<input type="hidden" name="{{ key }}">{% endfor %}<button class="btn">Save mapping</button></form></details>
+<details class="section-details"><summary>Copy or remove</summary><form method="post" class="template-load">{{ action('copy') }}<select name="floor">{% for f in floors %}<option {{ 'selected' if f==room.floor }}>{{ f }}</option>{% endfor %}</select><button class="btn secondary">Copy configuration</button></form>
+{% if not card.scope and not card.costs %}<form method="post">{{ action('remove') }}<button class="btn secondary">Remove empty room</button></form>{% endif %}</details></section>
+{% endif %}{% endif %}
+{% endblock %}

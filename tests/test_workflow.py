@@ -105,6 +105,84 @@ class PortalWorkflow(unittest.TestCase):
             self.post(owner,draft+"/notify")
             self.assertEqual(mail.return_value.__enter__.return_value.send_message.call_count,1)
 
+    def test_room_takeoff(self):
+        from werkzeug.datastructures import MultiDict
+        from portal import rooms
+        import re
+        owner=self.login("owner@example.test","owner-test-password")
+        base=self.post(owner,"/projects",dict(name="Room trial",address="Lake",closeout="10000")).location
+        pid=base.split("/")[-1]
+        url=base+"/rooms"
+        def token(page,key="version"):
+            return re.search('name="'+key+'" value="([^"]+)"',page.text)[1]
+        def submit(path,**fields):
+            fields["version"]=token(owner.get(path))
+            with owner.session_transaction() as s:
+                fields["_csrf"]=s["csrf"]
+            return owner.post(path,data=MultiDict(fields))
+        def apply(path):
+            page=submit(path,intent="preview")
+            self.assertEqual(page.status_code,200,page.location)
+            self.assertEqual(submit(path,intent="apply",digest=token(page,"digest")).status_code,302)
+        self.assertEqual(owner.get("/company/room-library?part=Flooring").status_code,200)
+        submit("/company/room-library?part=Floor+covering",intent="part",trade="Flooring",unit="SF",expr="[area]*(1+[waste]/100)",rate="5",selection="on",finish="Flooring")
+        submit(url,intent="add",kind="Bedroom",floor="Lower floor",qty_Bedroom="2")
+        with database() as db:
+            spaces=rooms.get(db,pid)["rooms"]
+            self.assertEqual(len(spaces),2)
+        rid=next(iter(spaces))
+        path=url+"?room="+rid
+        submit(url,intent="standards",floor="All",Flooring="Oak")
+        fields=dict(intent="parameters",name="Guest",length="14",width="12",height="9",waste="10",
+                    parts=["Floor covering","Shower tile","Acrylic shower"],shower="Tiled",shower_area="25")
+        submit(path,**fields)
+        apply(path)
+        apply(path)
+        with database() as db:
+            groups=entries(db,pid,"estimate")
+            self.assertEqual(len(groups),2)
+            floor=next(r for r in groups if r["title"]=="Floor covering")
+            self.assertEqual(floor["data"]["sell"],92400)
+            self.assertIn("Oak",[r["body"] for r in entries(db,pid,"spec")])
+        fields.update(shower="Acrylic",width="10")
+        submit(path,**fields)
+        apply(path)
+        with database() as db:
+            groups=entries(db,pid,"estimate")
+            self.assertEqual({r["title"] for r in groups},{"Acrylic shower","Floor covering"})
+            self.assertEqual(sum(r["data"]["sell"] for r in groups),77000)
+        self.assertEqual(owner.get(url+"?space=design").status_code,404)
+
+        for view in rooms.VIEWS:
+            self.assertIn("Guest",owner.get(base+"/t/estimate?by="+view).text)
+            self.assertIn("Guest",owner.get(base+"/pricing?by="+view).text)
+        with database(write=True) as db:
+            for role in ["client","field","vendor"]:
+                identifier=uid()
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                       (identifier,role+"@room.test",role,role,generate_password_hash("member-test-password")))
+                db.run("INSERT INTO members VALUES(?,?)",(pid,identifier))
+            spec=next(s for s in entries(db,pid,"spec") if s["title"]=="Floor covering")
+            drawing=rooms.insert(db,pid,"plan","Sample plan",identifier,status="Published",audience="shared")
+            db.run("INSERT INTO assets VALUES(?,?,?,?)",(drawing,"test.png","image/png",b"image"))
+        client=self.login("client@room.test")
+        self.assertEqual(client.get(path).status_code,404)
+        self.assertEqual(self.login("vendor@room.test").get(url).status_code,404)
+        self.act(owner,pid,spec["id"],"publish")
+        submit(path,intent="map",plan=drawing,x="0",y="1",w="40",h="30")
+        self.assertIn("Interactive plan",client.get(url).text)
+        self.assertIn("Guest",client.get(path).text)
+        self.assertNotIn("Review room takeoff",client.get(path).text)
+        self.assertNotIn("$770",self.login("field@room.test").get(path).text)
+        self.post(client,path,dict(intent="remove"),403)
+        second=url+"?room="+list(spaces)[1]
+        submit(second,intent="attach",shared="on",spec=spec["id"])
+        self.assertIn("Shared",client.get(second).text)
+        self.assertNotIn("$770",client.get(second).text)
+        self.assertIn("Protected",submit(path,intent="preview").text)
+        with database() as db:
+            self.assertEqual(len(entries(db,pid,"estimate")),2)
+
     def test_library_navigation(self):
         from portal.library_views import split_name
         from portal.records import save

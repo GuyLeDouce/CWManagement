@@ -101,7 +101,8 @@ def render(row):
     text("Approved extras and allowance overages are invoiced monthly. Allowance credits carry forward to the next milestone draw.")
     grouped={}
     for spec in s["specs"]:
-        grouped.setdefault(spec["category"] or "General",[]).append(spec)
+        group=(spec["room"] or "General construction") if s.get("room_order") else (spec["category"] or "General")
+        grouped.setdefault(group,[]).append(spec)
     if grouped:
         flow.append(PageBreak())
         text("SCOPE OF WORK",tag)
@@ -110,7 +111,7 @@ def render(row):
         for r in items:
             flow.append(CondPageBreak(70))
             text(r["title"],item)
-            text("   /   ".join(filter(None,[r["room"],r["type"],r.get("treatment")])),tag)
+            text("   /   ".join(filter(None,[r["category"] if s.get("room_order") else r["room"],r["type"],r.get("treatment")])),tag)
             text(r["body"])
             text(r["notes"],small)
             if r["allowance"]:

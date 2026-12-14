@@ -164,8 +164,6 @@ def read_list(key, mode):
             value = quantities[number] if number < len(quantities) else "1"
             quantity = read_decimal(value or "0")
             price = integer_money(rates[number]) if number < len(rates) and rates[number] else None
-            if quantity and price is None:
-                raise ValueError("Enter a unit cost for each quantity.")
             extra = {k: columns[k][number][:300] if number < len(columns[k]) else ""
                      for k in ("unit","code","cost_type","catalog_id")}
             data.append({**extra, "name": name, "quantity": format(quantity,"f") if value else "", "price": price,
@@ -224,6 +222,8 @@ def read_fields(db, kind, project, old=None):
         elif mode == "milestone" and value not in {"", *(str(i) for i in range(len(MILESTONES)))}:
             raise ValueError("Choose a valid milestone.")
         payload[key] = value
+    if kind=="proposal" and "order" in request.form:
+        payload["room_order"]=read_text("order")=="room"
     if kind == "proposal" and "space" in request.args and (payload["type"] == "Opinion of Forecasted Costs") != (g.space == "build"):
         raise ValueError("Choose a proposal for the current workspace.")
     if kind == "schedule" and g.space == "design" and payload.get("milestone"):
@@ -250,6 +250,8 @@ def read_fields(db, kind, project, old=None):
                 option["price"] = sum(line["total"] for line in option["cost_lines"])
     if kind == "estimate":
         calculate(payload)
+    if kind in {"change","spec","estimate"} and not payload.get("room_id") and any(l["price"] is None and Decimal(l["quantity"] or 0) for l in payload.get("lines",[])):
+        raise ValueError("Enter a unit cost for each quantity.")
     if kind == "change":
         if payload["lines"]:
             payload["estimate_amount"] = sum(line["total"] for line in payload["lines"])
@@ -281,7 +283,7 @@ def set_record_visibility(db, project, kind):
 
 def item_options(db, project, kind):
     refs = {field[2].removesuffix("_multi") for field in fields_for(kind)} & {"spec", "schedule", "estimate", "bid", "po", "plan"}
-    result = {ref: [{"id": row["id"], "title": row["title"]} for row in entries(db, project, ref)
+    result = {ref: [{"id": row["id"], "title": ((row["data"].get("room") or "")+" · " if row["data"].get("room") else "")+row["title"]} for row in entries(db, project, ref)
                     if visible(row, g.user) and (ref != "plan" or row["status"] == "Published"
                         and row["audience"] in {"client", "shared"})] for ref in refs}
     if kind == "spec":
@@ -474,7 +476,8 @@ def module(pid, kind):
                     group["total"]+=1
                     group["drafts"]+=int(row["status"]=="Draft")
         budget = budget_totals(db, pid) if kind == "budget" else []
-    return render_template("module.html", applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
+    mode=request.args.get("by","")
+    return render_template("module.html",views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -590,6 +593,9 @@ def form_record(pid, kind=None, identifier=None):
                 title = read_title()
                 body = read_text("body")
                 payload = read_fields(db, kind, pid, row["data"] if row else None)
+                if row and row["data"].get("room_id"):
+                    payload["room_id"]=row["data"]["room_id"]
+                    payload["room"]=row["data"]["room"]
                 if row and kind=="spec" and row["data"].get("linked_estimate"):
                     for field in ("lines","allowance"):
                         payload[field]=row["data"][field]
@@ -810,6 +816,14 @@ def issue_proposal(db, project, row, preview=False):
         raise ValueError("Include the estimate group for every linked specification.")
     if not preview and any(line.get("quantity") == "" for r in groups+raw_specs for line in r["data"].get("lines",[])):
         raise ValueError("Complete the template quantities before issuing. Use 0 for unused lines.")
+    if is_ofc and not preview:
+        room_state=rooms.get(db,project["id"])
+        active_rooms=room_state["rooms"]
+        for r in groups+raw_specs:
+            if r["data"].get("component"):
+                space=active_rooms.get(r["data"].get("room_id"))
+                if space and space.get("applied")!=rooms.config_stamp(room_state,space):
+                    raise ValueError("Review the updated room takeoff before issuing the OFC.")
     if is_ofc and not groups:
         raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
     subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else (
@@ -836,6 +850,13 @@ def issue_proposal(db, project, row, preview=False):
                                    for r in groups])
     if is_ofc:
         names=", ".join(m["name"] for m in people(db,project["id"]) if m["role"]=="client")
+        if data.get("room_order"):
+            def room_key(spec):
+                name=spec.get("room") or "General construction"
+                floor=name.split(" / ")[0]
+                return (rooms.FLOORS.index(floor) if floor in rooms.FLOORS else 6,natural(name),natural(spec["title"]))
+            specs.sort(key=room_key)
+            snapshot["room_order"]=True
         snapshot.update(categories=ofc.summary(groups,data["tax"],project["closeout"])["categories"],
                         recipient=names,presenter=g.user["name"])
         for field in ("vision","sections","homework","conditions","body"):
@@ -981,6 +1002,8 @@ def act_record(db, project, row, action):
                 proposal_pdf(row,project)
         return "Issued"
     if action == "publish":
+        if row["kind"]=="spec" and any(l.get("price") is None and Decimal(l.get("quantity") or 0) for l in data.get("lines",[])):
+            raise ValueError("Enter missing unit prices before publishing.")
         if row["kind"] == "schedule":
             data["baseline"] = [data.get("start",""), data.get("finish","")]
         if row["kind"] == "spec" and any(line.get("quantity")=="" for line in data.get("lines",[])):
@@ -1359,7 +1382,7 @@ def proposal_drawing(pid, identifier, drawing_id):
                      download_name=asset["filename"], conditional=True)
 
 def spec_template(row):
-    return row["data"].get("layout_row","").rpartition("/")[0]
+    return "" if row["data"].get("room_id") else row["data"].get("layout_row","").rpartition("/")[0]
 
 @app.route("/p/<pid>/scope/remove",methods=["GET","POST"])
 def remove_scope(pid):
@@ -1387,6 +1410,8 @@ def remove_scope(pid):
         remove,keep=[],[]
         for r in scope:
             reason=r["status"] if r["status"]!="Draft" else protected.get(r["id"])
+            if r["data"].get("component"):
+                reason="Edit components in Rooms & spaces to remove this scope and its cost together."
             if reason:
                 keep.append((r,reason))
             else:
@@ -1536,9 +1561,10 @@ def sheet_state(db,pid):
 
 def sync_scope(db,pid,rows):
     groups={r["data"]["layout_row"]:r for r in rows if r["data"].get("layout_row","").startswith("source-")}
+    by_id={r["id"]:r for r in rows}
     for spec in entries(db,pid,"spec"):
         data=spec["data"]
-        group=groups.get(data.get("layout_row"))
+        group=by_id.get(data.get("linked_estimate")) or groups.get(data.get("layout_row"))
         if not group or spec["status"]!="Draft":
             continue
         if not data.get("linked_estimate") and (data.get("allowance") or any(l.get("quantity") for l in data.get("lines",[]))):
@@ -1594,11 +1620,15 @@ def worksheet(pid):
                             data["compound"]=sorted(compound)
                 for line,expr,price,note in zip(data["lines"],form.getlist("q"+rid),form.getlist("p"+rid),form.getlist("n"+rid),strict=True):
                     try:
-                        price_line(line,expr.strip(),price,values)
+                        if data.get("room_id") and not price.strip():
+                            price_line(line,expr.strip(),"0",values)
+                            line["price"]=None
+                        else:
+                            price_line(line,expr.strip(),price,values)
                         line["note"]=note[:500]
                     except ValueError as e:
                         raise ValueError(f'{row["title"]} · {line["name"]} — {e}')
-                    result.append([line["quantity"],money(line["total"])])
+                    result.append([line["quantity"],money(line["total"]) if line["price"] is not None else "Unpriced"])
                 calculate(data)
             after=sum(r["data"]["sell"] for r in rows)
             cost=sum(r["data"]["cost"] for r in rows)
@@ -1815,7 +1845,7 @@ def ofc_workspace(pid):
                 payload=dict(type=ofc.OFC,tax=tax,signatures=count,due=validated_date(read_text("due")),
                     estimate_ids=[r["id"] for r in groups],spec_ids=[s["id"] for s in specs],drawing_ids=[],
                     vision=read_text("vision"),sections=read_text("sections"),homework=read_text("homework"),
-                    conditions=read_text("conditions"),fee=0,assembled=True)
+                    conditions=read_text("conditions"),fee=0,assembled=True,room_order=read_text("order")=="room")
                 identifier=insert(db,pid,"proposal",read_title(),g.user["id"],audience="client",body=read_text("body"),data=payload)
                 return redirect(url_for("detail",pid=pid,identifier=identifier))
             except ValueError as error:
@@ -1860,7 +1890,7 @@ def pricing_pack(pid):
                             if Decimal(line["quantity"] or 0)<=0:
                                 raise ValueError("Enter positive quantities before requesting itemized pricing.")
                             lines.append(dict(group=r["id"],index=n,stamp=records.version(line),
-                                name=line["name"],unit=line.get("unit",""),quantity=line["quantity"],total=line["total"]))
+                                name=line["name"],room=r["data"].get("room",""),unit=line.get("unit",""),quantity=line["quantity"],total=line["total"]))
                 if not lines or len(lines)!=len(chosen):
                     raise ValueError("Choose estimate lines.")
                 ids=list(dict.fromkeys(l["group"] for l in lines))
@@ -1874,7 +1904,8 @@ def pricing_pack(pid):
                 return redirect(url_for("module",pid=pid,kind="bid"))
             except ValueError as error:
                 flash(str(error),"error")
-        return render_template("pricing_pack.html",kind="bid",groups=groups,partners=partners,version=version,project=project)
+        mode=request.args.get("by","trade")
+        return render_template("pricing_pack.html",kind="bid",views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(groups,mode,request.args.get("room","")),groups=groups,partners=partners,version=version,project=project)
 
 def quote_effect(db,pid,row):
     from copy import deepcopy
@@ -1965,3 +1996,245 @@ def notify_record(pid,identifier):
     flash(f"Email accepted for {sent} of {len(addresses)} recipients." if sent else "No email sent. Check assigned accounts and mail settings.",
           "success" if sent and sent==len(addresses) else "error")
     return redirect(target)
+
+from . import rooms
+
+@app.route("/company/room-library",methods=["GET","POST"])
+def room_library():
+    require_role(FINANCE)
+    writing=request.method=="POST"
+    with database(write=writing) as db:
+        if writing and URL:
+            db.run("SELECT pg_advisory_xact_lock(8325616)")
+        lib=rooms.library(db)
+        catalog=source(db,"catalog")
+        version=records.version([lib,catalog])
+        part=request.args.get("part")
+        kind=request.args.get("kind")
+        if writing:
+            try:
+                if version!=read_text("version"):
+                    raise ValueError("The library changed. Reload before saving.")
+                if read_text("intent")=="recipe":
+                    name=kind if kind in lib["recipes"] else read_title("name")
+                    if not kind and name in lib["recipes"]:
+                        raise ValueError("That room type already exists.")
+                    lib["recipes"][name]=[n for n in lib["parts"] if n in request.form.getlist("parts")]
+                    kind=name
+                else:
+                    name=part if part in lib["parts"] else read_title("name")
+                    if not part and name in lib["parts"]:
+                        raise ValueError("That component already exists.")
+                    expr=read_title("expr")
+                    quantity(expr,{k:"" for k in [*rooms.MEASURES,"trim"]})
+                    ref=read_text("ref")
+                    if ref and (not ref.isdecimal() or int(ref)>=len(catalog)):
+                        raise ValueError("Choose an existing catalog item.")
+                    rate=read_text("rate")
+                    if rate and integer_money(rate)<0:
+                        raise ValueError("Use a nonnegative cost.")
+                    component=dict(trade=read_title("trade"),unit=read_title("unit"),expr=expr,selection=bool(request.form.get("selection")),
+                        body=read_text("body"),finish=read_text("finish"),ref=ref,rate=rate,catalog_name=catalog[int(ref)][0] if ref else "")
+                    rooms.create_line(name,component,catalog)
+                    lib["parts"][name]=component
+                    part=name
+                records.save(db,"room_library",lib)
+                flash("Saved for future takeoffs. Existing estimates were preserved.","success")
+                return redirect(url_for("room_library",part=part,kind=kind))
+            except ValueError as error:
+                flash(str(error),"error")
+        return render_template("room_library.html",lib=lib,part=part,roomtype=kind,catalog=catalog,version=version,
+                               measures=rooms.MEASURES,finishes=rooms.FINISHES)
+
+@app.route("/p/<pid>/rooms",methods=["GET","POST"])
+def room_home(pid):
+    if g.space!="build" or g.user["role"] not in MANAGEMENT|CREW|{"client"}:
+        abort(404)
+    writing=request.method=="POST"
+    manage=g.user["role"] in FINANCE
+    rid=request.args.get("room","")
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:
+            require_role(FINANCE)
+            db.lock(pid)
+        state=rooms.get(db,pid)
+        spaces=state["rooms"]
+        if rid and rid not in spaces:
+            abort(404)
+        lib=rooms.library(db) if manage else {}
+        rows=entries(db,pid)
+        specs=[r for r in rows if r["kind"]=="spec" and visible(r,g.user) and r["status"] not in {"Superseded","Voided"}]
+        costs=[r for r in rows if r["kind"]=="estimate"] if manage else []
+        images={a["id"] for a in db.all("SELECT a.id FROM assets a JOIN entries e ON e.id=a.id WHERE e.project=? AND substr(a.mime,1,6)='image/'",(pid,))}
+        drawings=[r for r in rows if r["kind"] in {"photo","plan"} and not r["parent"] and r["status"]=="Published"
+                  and visible(r,g.user) and r["audience"] in {"client","shared"} and
+                  r["id"] in images]
+        version=records.version([state,lib,rows]) if manage else ""
+        room=spaces.get(rid)
+        preview=None
+        if writing:
+            try:
+                if version!=read_text("version"):
+                    raise ValueError("This project changed. Review the current room list and try again.")
+                intent=read_text("intent")
+                if intent=="add":
+                    added=[]
+                    for k in request.form.getlist("kind"):
+                        count=int(request.form.get("qty_"+k) or 0)
+                        if count<0 or len(added)+count>80:
+                            raise ValueError("Add up to 80 rooms at once.")
+                        for _ in range(count):
+                            added.append(rooms.add(state,lib,read_text("floor"),k))
+                    if not added:
+                        raise ValueError("Enter a quantity beside at least one room.")
+                    rid=added[0] if len(added)==1 else ""
+                elif intent=="grid":
+                    for key,r in spaces.items():
+                        for k in rooms.GRID:
+                            if key+"_"+k in request.form:
+                                rooms.set_measure(r,k,request.form[key+"_"+k])
+                        rooms.measurements(r)
+                elif intent=="standards":
+                    floor=read_text("floor")
+                    if floor not in (*rooms.FLOORS,"All"):
+                        abort(400)
+                    state["standards"][floor]={k:read_text(k,160) for k in rooms.FINISHES}
+                elif intent=="parameters" and room:
+                    rooms.change(room,request.form,lib)
+                    if any(r["floor"]==room["floor"] and r["name"].casefold()==room["name"].casefold() for k,r in spaces.items() if k!=rid):
+                        raise ValueError("Room names must be unique on each floor.")
+                    if any(r["data"].get("room_id")==rid and r["data"].get("room")!=rooms.label(room) and
+                           (r["status"]!="Draft" or r["id"] in rooms.proposal_protection(rows)) for r in specs+costs):
+                        raise ValueError("Issued or referenced scope prevents renaming this room.")
+                    for r in specs+costs:
+                        if r["data"].get("room_id")==rid and r["data"].get("room")!=rooms.label(room):
+                            r["data"]["room"]=rooms.label(room)
+                            update(db,r)
+                elif intent=="copy" and room:
+                    import copy
+                    new_id=rooms.add(state,lib,read_text("floor"),room["kind"])
+                    name=spaces[new_id]["name"]
+                    spaces[new_id]=dict(copy.deepcopy(room),name=name,floor=read_text("floor"),shared=[])
+                    spaces[new_id].pop("applied",None)
+                    rid=new_id
+                elif intent=="remove" and room:
+                    if any(r["data"].get("room_id")==rid for r in rows) or room["shared"]:
+                        raise ValueError("Only rooms without attached scope or costs can be removed.")
+                    state["plans"].pop(rid,None)
+                    del spaces[rid]
+                    rid=""
+                elif intent=="unlink" and room:
+                    if read_text("spec") in room["shared"]:
+                        room["shared"].remove(read_text("spec"))
+                elif intent=="attach" and room:
+                    selected=next((r for r in specs if r["id"]==read_text("spec")),None)
+                    if not selected:
+                        raise ValueError("Choose a project spec.")
+                    if request.form.get("shared"):
+                        room["shared"]=list(dict.fromkeys(room["shared"]+[selected["id"]]))
+                    else:
+                        targets=[selected]+[r for r in costs if r["id"]==selected["data"].get("linked_estimate")]
+                        locked=rooms.proposal_protection(rows)
+                        if any(r["data"].get("room_id") or r["id"] in locked or r["status"]!="Draft" for r in targets):
+                            raise ValueError("This scope is already assigned or locked. Use a shared reference.")
+                        for r in targets:
+                            r["data"].update(room=rooms.label(room),room_id=rid)
+                            update(db,r)
+                elif intent=="import" and room:
+                    group=request.args.get("source","")
+                    templates=source(db,"specs")
+                    if not group.isdigit() or int(group)>=len(templates):
+                        abort(400)
+                    template=templates[int(group)]
+                    catalog=source(db,"catalog")
+                    if records.version([catalog,template])!=read_text("library_version"):
+                        raise ValueError("Catalog or template changed. Review the current items.")
+                    index=catalog_index(catalog)
+                    defaults=project_defaults(db,pid)
+                    titles={s["title"].casefold() for s in specs if s["data"].get("room_id")==rid}
+                    imported=0
+                    for i in dict.fromkeys(request.form.getlist("item")):
+                        if not i.isdecimal() or int(i)>=len(template["items"]):
+                            abort(400)
+                        parsed=parse_item(template["items"][int(i)],index)
+                        title=parsed.pop("title")
+                        body=parsed.pop("body")
+                        parsed.pop("raw",None)
+                        if title.casefold() in titles:
+                            continue
+                        titles.add(title.casefold())
+                        parsed.update(room=rooms.label(room),room_id=rid,layout_row=f"source-space-{rid}-{group}/{i}",
+                                      source_name=template["name"],allowance=0,due="")
+                        if parsed["lines"]:
+                            data={k:parsed[k] for k in ("room","room_id","layout_row","category","source_name","lines")}
+                            data.update(pricing=defaults["pricing"],rate=defaults["rate"])
+                            calculate(data)
+                            parsed["linked_estimate"]=insert(db,pid,"estimate",title,g.user["id"],data=data)
+                        insert(db,pid,"spec",title,g.user["id"],body=body,data=parsed,audience="management")
+                        imported+=1
+                    flash(f"Added {imported} template items as private drafts. Existing titles were skipped. Review worksheet quantities and scope.","success")
+                    return redirect(url_for("room_home",pid=pid,room=rid))
+                elif intent=="map" and room:
+                    plan_id=read_text("plan")
+                    if plan_id:
+                        if plan_id not in {r["id"] for r in drawings}:
+                            abort(400)
+                        coords=[float(read_text(k)) for k in ("x","y","w","h")]
+                        x,y,w,h=coords
+                        if not (0<=x<x+w<=100.001 and 0<=y<y+h<=100.001):
+                            raise ValueError("Draw a rectangle within the plan.")
+                        state["plans"][rid]=dict(plan=plan_id,coords=coords)
+                    else:
+                        state["plans"].pop(rid,None)
+                elif intent in {"preview","apply"}:
+                    catalog=source(db,"catalog")
+                    defaults=project_defaults(db,pid)
+                    preview=[(rooms.label(r),rooms.plan(state,k,lib,defaults,catalog,rows)) for k,r in spaces.items() if not rid or k==rid]
+                    digest=records.version(preview)
+                    if intent=="apply":
+                        if read_text("digest")!=digest:
+                            raise ValueError("The takeoff changed. Preview it again.")
+                        for _,changes in preview:
+                            rooms.apply(db,pid,g.user["id"],changes)
+                        for key,space in spaces.items():
+                            if not rid or rid==key:
+                                space["applied"]=rooms.config_stamp(state,space)
+                        rooms.store(db,pid,state)
+                        flash("Takeoff saved. Check unpriced items in OFC readiness.","success")
+                        return redirect(url_for("room_home",pid=pid,room=rid or None))
+                    return render_template("room_review.html",kind="rooms",project=project,preview=preview,version=version,digest=digest,rid=rid)
+                else:
+                    abort(400)
+                rooms.store(db,pid,state)
+                flash("Saved. Review the takeoff to apply changes to draft costs.","success")
+                return redirect(url_for("room_home",pid=pid,room=rid or None))
+            except (ValueError,InvalidOperation) as error:
+                db.connection.rollback()
+                flash(str(error) if isinstance(error,ValueError) else "Check the room measurements.","error")
+                return redirect(url_for("room_home",pid=pid,room=rid or None))
+        cards={}
+        for key,r in sorted(spaces.items(),key=lambda p:(rooms.FLOORS.index(p[1]["floor"]),natural(p[1]["name"]))):
+            items=[s for s in specs if s["data"].get("room_id")==key or s["id"] in r["shared"]]
+            if not items and g.user["role"] not in MANAGEMENT:
+                continue
+            choices=[s for s in items if s["data"].get("type")=="Selection"]
+            chosen=sum("choice" in s["data"] for s in choices)
+            owned=[c for c in costs if c["data"].get("room_id")==key]
+            missing=sum(1 for c in owned for l in c["data"].get("lines",[]) if not l.get("quantity")
+                        or (l.get("price") is None and Decimal(l["quantity"])))
+            cards[key]=dict(name=r["name"],floor=r["floor"],scope=items,selected=chosen,count=len(choices),
+                            pending=r.get("applied")!=rooms.config_stamp(state,r),missing=missing,
+                            due=any(s["data"].get("due") and s["data"]["due"]<=now()[:10] and "choice" not in s["data"] for s in choices),
+                            costs=owned,sell=sum(c["data"]["sell"] for c in owned),
+                            allowance=sum(ofc.allowance(s["data"]) for s in items if s["data"].get("room_id")==key))
+        if rid and rid not in cards:
+            abort(404)
+        templates=source(db,"specs") if manage and rid else []
+        idx=request.args.get("source",type=int)
+        master=templates[idx] if idx is not None and 0<=idx<len(templates) else None
+        return render_template("rooms.html",project=project,kind="rooms",cards=cards,rid=rid,room=room,manage=manage,
+            grid=rooms.GRID,templates=templates,master=master,library_version=records.version([source(db,"catalog"),master]) if master else "",
+            lib=lib,floors=rooms.FLOORS,suggest=rooms.SUGGEST,measures=rooms.MEASURES,finishes=rooms.FINISHES,
+            state=state,version=version,specs=specs,drawings=drawings,values=rooms.measurements(room) if room else {},
+            defaults={k:rooms.finish(state,room,k) for k in rooms.FINISHES} if room else {})

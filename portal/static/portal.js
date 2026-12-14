@@ -303,3 +303,70 @@ if(compose){
   }));
   updateTotal();
 }
+
+document.querySelector('[data-room-catalog]')?.addEventListener('input',event=>{
+  const words=searchWords(event.target.value);
+  for(const opt of event.target.form.elements.ref.options)
+    opt.hidden=!!opt.value && !words.every(word=>opt.textContent.toLowerCase().includes(word));
+});
+function drawRoom(zone,[x,y,w,h]){
+  Object.assign(zone.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});
+}
+document.querySelectorAll('[data-coords]').forEach(zone=>drawRoom(zone,zone.dataset.coords.split(',')));
+for(const form of document.querySelectorAll('[data-map-room]')){
+  const frame=form.querySelector('.room-plan'), zone=frame.querySelector('span');
+  const fields=['x','y','w','h'].map(k=>form.elements[k]);
+  let start;
+  form.elements.plan.onchange=()=>{
+    fields.forEach(f=>f.value='');
+    frame.hidden=!form.elements.plan.value;
+    if(!frame.hidden) frame.querySelector('img').src=form.elements.plan.selectedOptions[0].dataset.image;
+    drawRoom(zone,[0,0,0,0]);
+  };
+  const point=e=>{
+    const r=frame.getBoundingClientRect(), clamp=n=>Math.min(100,Math.max(0,n*100));
+    return [clamp((e.clientX-r.left)/r.width),clamp((e.clientY-r.top)/r.height)];
+  };
+  frame.onpointerdown=e=>{e.preventDefault();frame.setPointerCapture(e.pointerId);start=point(e)};
+  frame.onpointermove=e=>{
+    if(!start)return;
+    const [x,y]=point(e),[a,b]=start;
+    const coords=[Math.min(a,x),Math.min(b,y),Math.abs(a-x),Math.abs(b-y)];
+    drawRoom(zone,coords);
+    fields.forEach((f,i)=>f.value=coords[i].toFixed(4));
+  };
+  frame.onpointerup=frame.onpointercancel=()=>{start=null};
+}
+const bidCount=document.querySelector('[data-bid-count]');
+if(bidCount){
+  const count=()=>{bidCount.textContent=document.querySelectorAll('[name=line]:checked').length+' selected, including hidden lines'};
+  for(const btn of document.querySelectorAll('[data-pick-group]')){
+    btn.onclick=()=>{
+      const boxes=[...btn.closest('tbody').querySelectorAll('tr:not([hidden]) input:not(:disabled)')];
+      const check=boxes.some(box=>!box.checked);
+      boxes.forEach(box=>box.checked=check);
+      btn.textContent=check?'Clear visible lines':'Select visible lines';
+      count();
+    }
+  }
+  document.querySelector('#takeoff').addEventListener('change',count);
+  count();
+}
+document.querySelector('#room-grid')?.addEventListener('paste',event=>{
+  if(!event.target.matches('input'))return;
+  const block=event.clipboardData.getData('text').replace(/\r/g,'').replace(/\n$/,'').split('\n').map(l=>l.split('\t'));
+  if(block.length===1 && block[0].length===1)return;
+  event.preventDefault();
+  const start=event.target.closest('tr').sectionRowIndex, col=event.target.closest('td').cellIndex;
+  const changes=[];
+  for(const [i,row] of block.entries()){
+    for(const [j,value] of row.entries()){
+      const cell=event.currentTarget.tBodies[0].rows[start+i]?.cells[col+j]?.querySelector('input');
+      if(!cell || !/^(?:\d+(?:\.\d+)?|\.\d+)?$/.test(value.trim())){
+        window.alert('Paste numbers into the available measurement cells only.');return;
+      }
+      changes.push([cell,value.trim()]);
+    }
+  }
+  for(const [cell,value] of changes) cell.value=value;
+});
