@@ -1,4 +1,5 @@
 """Company starters. Only explicit application writes project drafts."""
+from .source_data import source, apply_source
 from .domain import entries, insert, integer_money, workspace
 
 FAMILIES = {"estimate": "Cost catalog", "spec": "Specs & selections", "schedule": "Schedule"}
@@ -38,10 +39,16 @@ def layouts(db, kind):
         if data["template_type"] == FAMILIES[kind]:
             raw = data.get("tasks" if kind == "schedule" else "categories", "")
             result[template["id"]] = (template["title"], [x.strip() for x in raw.splitlines() if x.strip()], template["body"])
+    if kind in {"spec","estimate"}:
+        for n, template in enumerate(source(db,"specs")):
+            result[f"source-{n}"] = (template["name"], [item[1] for item in template["items"]],
+                "Imported scope · Quantities start blank. Review notes, unmatched costs and pricing before publishing.")
     return result
 
 
 def apply_layout(db, pid, author, kind, key):
+    if key.startswith("source-"):
+        return apply_source(db,pid,author,kind,key)
     choice = layouts(db, kind).get(key)
     if not choice or not 1 <= len(choice[1]) <= 150:
         raise ValueError("Choose a template with 1–150 items.")

@@ -31,7 +31,7 @@ if PRODUCTION and (not URL or not (os.getenv("APP_SECRET") or os.getenv("SECRET_
     raise RuntimeError("The production portal requires DATABASE_URL and APP_SECRET.")
 if PRODUCTION:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
-app.config.update(MAX_CONTENT_LENGTH=26 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=1024 * 1024,
+app.config.update(MAX_CONTENT_LENGTH=26 * 1024 * 1024, MAX_FORM_PARTS=30000, MAX_FORM_MEMORY_SIZE=6 * 1024 * 1024,
                   SESSION_COOKIE_SECURE=PRODUCTION, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=43200)
 app.register_blueprint(bp)
@@ -66,7 +66,7 @@ def load_user():
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
-    if not g.user and not (request.blueprint == "auth" or request.endpoint == "help_page"):
+    if not g.user and request.endpoint != "verified_transfer" and not (request.blueprint == "auth" or request.endpoint == "help_page"):
         return redirect(url_for("auth.login"))
 
 @app.after_request
@@ -146,8 +146,8 @@ def select_rows(db, kind, project, values):
 
 def read_list(key, mode):
     raw = request.form.getlist(key)
-    if len(raw) > 150:
-        raise ValueError("A record can have up to 150 rows.")
+    if len(raw) > 3500:
+        raise ValueError("A record can have up to 3500 rows.")
     data = []
     for number, value in enumerate(raw):
         name = value.strip()[:180]
@@ -156,12 +156,15 @@ def read_list(key, mode):
         if mode == "lines":
             quantities = request.form.getlist(key + "_quantity")
             rates = request.form.getlist(key + "_price")
-            quantity = read_decimal(quantities[number] if number < len(quantities) else "1")
-            price = integer_money(rates[number] if number < len(rates) else 0)
+            value = quantities[number] if number < len(quantities) else "1"
+            quantity = read_decimal(value or "0")
+            price = integer_money(rates[number]) if number < len(rates) and rates[number] else None
+            if quantity and price is None:
+                raise ValueError("Enter a unit cost for each quantity.")
             extra = {k: (request.form.getlist(key+"_"+k) + [""]*len(raw))[number][:80]
-                     for k in ("unit","code","cost_type")}
-            data.append({**extra, "name": name, "quantity": str(quantity), "price": price,
-                         "total": int((quantity * price).quantize(Decimal(1), rounding="ROUND_HALF_UP"))})
+                     for k in ("unit","code","cost_type","catalog_id")}
+            data.append({**extra, "name": name, "quantity": format(quantity,"f") if value else "", "price": price,
+                         "total": int((quantity * (price or 0)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))})
         else:
             prices = request.form.getlist(key + "_price")
             texts = request.form.getlist(key + "_description")
@@ -724,6 +727,8 @@ def issue_proposal(db, project, row):
     groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])]
     if any(record_account(r) != g.space for r in groups + raw_specs):
         raise ValueError("Choose scope and costs from this workspace.")
+    if any(line.get("quantity") == "" for r in groups+raw_specs for line in r["data"].get("lines",[])):
+        raise ValueError("Complete the template quantities before issuing. Use 0 for unused lines.")
     if is_ofc and not groups:
         raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
     subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else (
@@ -824,6 +829,8 @@ def act_record(db, project, row, action):
     if action == "publish":
         if row["kind"] == "schedule":
             data["baseline"] = [data.get("start",""), data.get("finish","")]
+        if row["kind"] == "spec" and any(line.get("quantity")=="" for line in data.get("lines",[])):
+            raise ValueError("Complete quantities first. Use 0 for unused lines.")
         if row["kind"] == "plan" and data.get("sheet"):
             for other in entries(db, pid, "plan"):
                 if other["id"] != row["id"] and other["status"] == "Published" and other["data"].get("sheet") == data["sheet"]:
@@ -1150,3 +1157,45 @@ def apply_starter(pid, kind):
     except ValueError as error:
         flash(str(error), "error")
     return redirect(url_for("module", pid=pid, kind=kind))
+
+from .source_data import LABELS as DIRECTORY, source, prepare, catalog_index, parse_item
+
+@app.route("/company/records/<section>")
+def directory(section):
+    require_role(COMPANY)
+    if section not in DIRECTORY:
+        abort(404)
+    query = request.args.get("q","").strip().casefold()
+    with database() as db:
+        rows = source(db,section)
+        detail = None
+        if section=="specs" and request.args.get("item",type=int) is not None:
+            n = request.args.get("item",type=int)
+            if not 0 <= n < len(rows):
+                abort(404)
+            index = catalog_index(source(db,"catalog"))
+            detail = [parse_item(item,index) for item in rows[n]["items"]]
+    total = len(rows)
+    if query and DIRECTORY[section][1]:
+        rows = [r for r in rows if query in " ".join(r).casefold()]
+    return render_template("directory.html", section=section, sections=DIRECTORY, rows=rows,
+                           query=query, total=total, detail=detail)
+
+@app.route("/migration/verified",methods=["GET","POST"])
+def verified_transfer():
+    if request.method=="GET":
+        return render_template("transfer.html")
+    import hashlib
+    raw = request.form.get("package","").replace("\r\n","\n")
+    if not hmac.compare_digest(hashlib.sha256(raw.encode()).hexdigest(),
+            "52e1b9e698549966d0e47aa1cb66392bea4cd7f0ed2f3bc15a075853250ed1ae"):
+        abort(400)
+    with database(write=True) as db:
+        if URL:
+            db.run("SELECT pg_advisory_xact_lock(8325615)")
+        previous = db.one("SELECT value FROM settings WHERE key='verified-transfer'")
+        if previous:
+            return jsonify(json.loads(previous["value"]))
+        counts = prepare(db,json.loads(raw))
+        db.run("INSERT INTO settings(key,value) VALUES('verified-transfer',?)",(json.dumps(counts),))
+        return jsonify(counts)
