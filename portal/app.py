@@ -48,7 +48,7 @@ def keep_space(endpoint, values):
 @app.before_request
 def load_user():
     g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
-    if request.endpoint in {"static", "health", "initial_sandbox", "website_lead"}:
+    if request.endpoint in {"static", "health", "website_lead"}:
         return
     g.app_logger = app.logger
     g.user = None
@@ -2292,23 +2292,3 @@ def reset_test(pid):
             flash("Test project reset. Default milestones restored.","success")
             return redirect(url_for("project_home",pid=pid))
         return render_template("reset_test.html",project=project,data=data)
-
-@app.post("/setup/initialize-sandbox")
-def initial_sandbox():
-    import hashlib
-    if not hmac.compare_digest(hashlib.sha256(request.get_data()).hexdigest(),"ad416701a44b57a0ef73ccffb2cc81f0287ad6d2ef5ab454f5eb70429f793ac5"):
-        abort(404)
-    with database(write=True) as db:
-        p=next((p for p in db.all("SELECT * FROM projects") if sandbox_reset.eligible(p)),None)
-        if not p:
-            abort(404)
-        pid=p["id"]
-        db.lock(pid)
-        if db.one("SELECT id FROM sandbox_backups WHERE project=?",(pid,)):
-            abort(409)
-        data=sandbox_reset.inspect(db,p)
-        if data["rooms"]!=52 or data["counts"]!={"schedule":8} or p["phase"]!="Design":
-            abort(409)
-        sandbox_reset.reset(db,pid,"sandbox maintenance",data["stamp"])
-        result=sandbox_reset.inspect(db,db.one("SELECT * FROM projects WHERE id=?",(pid,)))
-        return jsonify(pid=pid,counts=result["counts"],rooms=result["rooms"],settings=len(result["settings"]))
