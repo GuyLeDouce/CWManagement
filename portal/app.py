@@ -149,6 +149,7 @@ def read_list(key, mode):
             prices = request.form.getlist(key + "_price")
             texts = request.form.getlist(key + "_description")
             options = request.form.getlist(key + "_cost")
+            pictures = request.form.getlist(key + "_image")
             value = prices[number] if number < len(prices) else ""
             cost_lines = []
             for line in (options[number].splitlines() if number < len(options) else [])[:150]:
@@ -158,7 +159,7 @@ def read_list(key, mode):
                 cost_lines.append({"name": label.strip()[:180], "total": integer_money(amount.strip())})
             data.append({"name": name, "price": integer_money(value) if value else None,
                          "description": texts[number][:3000] if number < len(texts) else "",
-                         "cost_lines": cost_lines})
+                         "cost_lines": cost_lines, "image": pictures[number] if number < len(pictures) else ""})
     return data
 
 def read_decimal(raw):
@@ -190,12 +191,22 @@ def read_fields(db, kind, project, old=None):
         elif mode == "select":
             if value not in options:
                 raise ValueError(f"Choose {label.lower()}.")
-        elif mode in {"spec", "bid", "po", "estimate_multi", "spec_multi", "schedule_multi"}:
+        elif mode in {"spec", "bid", "po", "estimate_multi", "spec_multi", "schedule_multi", "plan_multi"}:
             valid = select_rows(db, mode, project, [v for v in request.form.getlist(key) if v])
             value = valid if mode.endswith("_multi") else (valid[0] if valid else "")
         elif mode == "milestone" and value not in {"", *(str(i) for i in range(len(MILESTONES)))}:
             raise ValueError("Choose a valid milestone.")
         payload[key] = value
+    if kind == "spec":
+        for option in payload["options"]:
+            picture_id = option["image"]
+            if picture_id:
+                picture = entry(db, picture_id, project)
+                if picture["kind"] != "photo" or not picture["data"].get("media", "").startswith("image/"):
+                    raise ValueError("Choose a photo from this project.")
+        for option in payload["options"]:
+            if option["cost_lines"] and option["price"] is None:
+                option["price"] = sum(line["total"] for line in option["cost_lines"])
     if kind == "estimate":
         base = sum(x["total"] for x in payload["lines"])
         rate = payload["rate"]
@@ -232,10 +243,18 @@ def set_record_visibility(db, project, kind):
     return audience, partner
 
 def item_options(db, project, kind):
-    refs = {field[2].removesuffix("_multi") for field in fields_for(kind)} & {"spec", "schedule", "estimate", "bid", "po"}
+    refs = {field[2].removesuffix("_multi") for field in fields_for(kind)} & {"spec", "schedule", "estimate", "bid", "po", "plan"}
     result = {ref: [{"id": row["id"], "title": row["title"]} for row in entries(db, project, ref)
-                    if visible(row, g.user)] for ref in refs}
+                    if visible(row, g.user) and (ref != "plan" or row["status"] == "Published"
+                        and row["audience"] in {"client", "shared"})] for ref in refs}
+    if kind == "spec":
+        result["pictures"] = [row for row in entries(db, project, "photo")
+                              if row["data"].get("media", "").startswith("image/") and row["status"] == "Published"]
     return result
+
+def project_defaults(db, pid):
+    record = db.one("SELECT payload FROM project_defaults WHERE project=?", (pid,))
+    return json.loads(record["payload"]) if record else {"categories": [], "pricing": "Markup", "rate": 0}
 
 @app.get("/")
 def portfolio():
@@ -259,6 +278,9 @@ def new_project(db, name, address, due, closeout, template=None):
     db.run("INSERT INTO members VALUES(?,?)", (identifier, g.user["id"]))
     create_draw_schedule(db, identifier, g.user["id"])
     if template:
+        defaults = {"categories": [line.strip() for line in template["data"].get("categories", "").splitlines() if line.strip()],
+                    "pricing": "Markup", "rate": 0}
+        db.run("INSERT INTO project_defaults VALUES(?,?)", (identifier, json.dumps(defaults)))
         for task in template["data"].get("tasks", "").splitlines():
             if task.strip():
                 insert(db, identifier, "schedule", task.strip()[:180], g.user["id"])
@@ -334,6 +356,13 @@ def manage_project(pid):
                         raise ValueError("Authorize construction from the project overview first.")
                     if finance_view(db, pid)[0] and closeout != project["closeout"]:
                         raise ValueError("The move-in amount is locked by the acknowledged OFC.")
+                    name, address, new_due = read_title("name"), read_text("address", 350), validated_date(read_text("due"))
+                    defaults = project_defaults(db, pid)
+                    if g.user["role"] in FINANCE:
+                        pricing, rate = read_text("pricing") or defaults["pricing"], integer_money(read_text("rate"))
+                        if pricing not in {"Markup", "Margin"} or rate < 0 or (pricing == "Margin" and rate >= 10000):
+                            raise ValueError("Choose a valid default markup or margin.")
+                        defaults.update(pricing=pricing, rate=rate)
                     latitude, longitude = read_text("latitude"), read_text("longitude")
                     if latitude or longitude:
                         lat, lon = float(latitude), float(longitude)
@@ -344,7 +373,9 @@ def manage_project(pid):
                     else:
                         db.run("DELETE FROM project_locations WHERE project=?", (pid,))
                     db.run("UPDATE projects SET name=?,address=?,phase=?,due=?,closeout=? WHERE id=?",
-                           (read_title("name"), read_text("address", 350), phase, validated_date(read_text("due")), closeout, pid))
+                           (name, address, phase, new_due, closeout, pid))
+                    db.run("INSERT INTO project_defaults VALUES(?,?) ON CONFLICT(project) DO UPDATE SET payload=excluded.payload",
+                           (pid, json.dumps(defaults)))
                 flash("Project saved.", "success")
             except ValueError as error:
                 flash(str(error), "error")
@@ -352,7 +383,8 @@ def manage_project(pid):
         members = people(db, pid)
         accounts = db.all("SELECT id,name,role FROM users WHERE disabled=0 ORDER BY name")
         location = db.one("SELECT * FROM project_locations WHERE project=?", (pid,)) or {}
-    return render_template("manage.html", project=project, members=members, accounts=accounts, phases=PHASES, location=location)
+        defaults = project_defaults(db, pid)
+    return render_template("manage.html", project=project, members=members, accounts=accounts, phases=PHASES, location=location, defaults=defaults, can_price=g.user["role"] in FINANCE)
 
 @app.post("/p/<pid>/authorize")
 def authorize(pid):
@@ -535,13 +567,25 @@ def form_record(pid, kind=None, identifier=None):
     with database() as db:
         members = people(db, pid)
         options = item_options(db, pid, kind)
+        defaults = project_defaults(db, pid)
+        options["categories"] = defaults["categories"]
+        if kind == "estimate":
+            default.update(pricing=defaults["pricing"], rate=defaults["rate"])
+        templates = [template for template in entries(db, kind="template")
+                     if template["data"].get("template_type") in {"Design proposal", "Construction OFC"}] if kind == "proposal" and not row else []
+        selected_template = next((template for template in templates if template["id"] == request.args.get("template")), None)
+        if selected_template:
+            form_data = selected_template["data"]
+            ofc = form_data["template_type"] == "Construction OFC"
+            default.update(sections=form_data.get("categories", ""), homework=form_data.get("tasks", ""),
+                           conditions=selected_template["body"], type="Opinion of Forecasted Costs" if ofc else "Design Services Proposal")
     if role == "client" and kind == "todo":
         members = [member for member in members if member["id"] == g.user["id"] or member["role"] in MANAGEMENT]
     if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
         members = []
     form_fields = [] if role == "client" and kind == "change" else fields_for(kind)
     return render_template("form.html", project=project, row=row, kind=kind, fields=form_fields,
-                           options=options, members=members, default=default, parent=parent)
+                           options=options, members=members, default=default, parent=parent, templates=templates)
 
 def can_edit_record(row):
     return row["status"] in {"Draft", "Requested"} or (
@@ -560,12 +604,22 @@ def detail(pid, identifier):
         if row["kind"] == "spec":
             related = [change for change in entries(db, pid, "change")
                        if change["data"].get("spec_id") == identifier and visible(change, g.user)]
-        partners = people(db, pid) if g.user["role"] in MANAGEMENT else []
+        allowed_pictures = {}
+        if row["kind"] == "spec":
+            for option in row["data"].get("options", []):
+                if option.get("image"):
+                    picture = entry(db, option["image"], pid)
+                    if visible(picture, g.user) and (not picture["parent"] or visible(entry(db, picture["parent"], pid), g.user)):
+                        allowed_pictures[option["image"]] = picture
+        predecessors = []
+        if row["kind"] == "schedule":
+            predecessors = [prior for prior in (entry(db, item, pid) for item in row["data"].get("predecessors", []))
+                            if visible(prior, g.user)]
     return render_template("detail.html", project=project, row=row, children=children, related=related,
                            author=actor["name"] if actor else "Website", assigned=assigned,
                            actions=actions_for(row), can_edit=g.user["role"] in MANAGEMENT and can_edit_record(row),
                            may_comment=row["kind"] in {"spec", "plan", "schedule", "message", "bid", "po", "warranty"},
-                           partners=partners)
+                           pictures=allowed_pictures, predecessors=predecessors)
 
 @app.get("/p/<pid>/r/<identifier>/download")
 def download(pid, identifier):
@@ -602,10 +656,22 @@ def issue_proposal(db, project, row):
                       "notes": item_data.get("client_notes"), "allowance": item_data.get("allowance", 0),
                       "options": [{key: option.get(key) for key in ("name", "price", "description")}
                                   for option in item_data.get("options", [])]})
+    drawings = []
+    for identifier in data.get("drawing_ids", []):
+        drawing = entry(db, identifier, project["id"])
+        if drawing["kind"] != "plan" or drawing["status"] != "Published" or drawing["audience"] not in {"client", "shared"}:
+            raise ValueError("Referenced drawings must be current and published to clients.")
+        if not db.one("SELECT id FROM assets WHERE id=?", (drawing["id"],)):
+            raise ValueError("A referenced drawing has no uploaded file.")
+        drawings.append({"id": identifier, "title": drawing["title"], "revision": drawing["data"].get("revision", ""),
+                         "sheet": drawing["data"].get("sheet", "")})
+    if data["type"] == "Final Design Sign-off" and not drawings:
+        raise ValueError("Choose the published design drawings to send for final sign-off.")
     groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])] if is_ofc else []
     if is_ofc and not groups:
         raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
-    subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else data["fee"]
+    subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else (
+        0 if data["type"] == "Final Design Sign-off" else data["fee"])
     if subtotal < 0:
         raise ValueError("The proposal subtotal must be zero or higher.")
     tax = prorate(subtotal, data["tax"])
@@ -617,7 +683,7 @@ def issue_proposal(db, project, row):
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
     snapshot.update(project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
                     specs=specs, subtotal=subtotal, tax=tax, total=total, tax_rate=data["tax"],
-                    closeout=project["closeout"], draws=draws,
+                    closeout=project["closeout"], draws=draws, drawings=drawings,
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
                                    for r in groups])
     data["snapshot"] = snapshot
@@ -651,6 +717,8 @@ def actions_for(row):
             actions["supersede"] = "Supersede revision"
         if kind == "bid" and status == "Issued":
             actions["award"] = "Award bid"
+        if kind == "invoice" and status == "Draft" and role in FINANCE:
+            actions["discard"] = "Discard draft"
     if role == "client":
         if kind == "proposal" and status == "Issued" and not any(
             x["id"] == g.user["id"] for x in data.get("signed", [])
@@ -750,7 +818,7 @@ def act_record(db, project, row, action):
                                               "from": g.user["name"], "at": now()})
         return "Issued"
     return {"void": "Voided", "complete": "Complete", "post": "Posted", "supersede": "Superseded",
-            "acknowledge": "Acknowledged", "award": "Awarded", "deliver": "Delivered"}[action]
+            "acknowledge": "Acknowledged", "award": "Awarded", "deliver": "Delivered", "discard": "Voided"}[action]
 
 @app.post("/p/<pid>/r/<identifier>/action")
 def record_action(pid, identifier):
@@ -789,7 +857,7 @@ def comment(pid, identifier):
         if parent["kind"] == "message" and g.user["role"] in MANAGEMENT | {"client"}:
             audience = parent["audience"]
         insert(db, pid, "comment", g.user["name"], g.user["id"], status="Posted", audience=audience,
-               parent=identifier, body=content, partner=parent["partner"] if parent["kind"] in {"message", "bid", "po"} else None,
+               parent=identifier, body=content, partner=(parent["partner"] or parent["author"]) if parent["kind"] in {"message", "bid", "po"} else None,
                data={"from_role": g.user["role"]})
     return redirect(url_for("detail", pid=pid, identifier=identifier))
 
@@ -816,7 +884,7 @@ def reconcile(pid, identifier):
             project_access(db, pid)
             db.lock(pid)
             row = allowed_entry(db, pid, identifier)
-            if row["kind"] != "invoice":
+            if row["kind"] != "invoice" or row["status"] == "Voided":
                 abort(404)
             reference = read_title("reference")
             amount, paid, credit = (integer_money(read_text(key)) for key in ("amount", "payments", "qb_credit"))
@@ -977,3 +1045,19 @@ def weather(pid):
     if not location:
         return jsonify(observation=None)
     return jsonify(observation=latest_observation(location["latitude"], location["longitude"]))
+
+@app.get("/p/<pid>/r/<identifier>/drawings/<drawing_id>")
+def proposal_drawing(pid, identifier, drawing_id):
+    with database() as db:
+        project_access(db, pid)
+        row = allowed_entry(db, pid, identifier)
+        found = (any(item["id"] == drawing_id for item in row["data"].get("snapshot", {}).get("drawings", []))
+                 if row["kind"] == "proposal" else False)
+        if not found:
+            abort(404)
+        original = entry(db, drawing_id, pid)
+        asset = db.one("SELECT * FROM assets WHERE id=?", (drawing_id,))
+        if original["kind"] != "plan" or not asset:
+            abort(404)
+    return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=True,
+                     download_name=asset["filename"], conditional=True)

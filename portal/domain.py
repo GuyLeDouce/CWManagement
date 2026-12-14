@@ -134,7 +134,7 @@ def draft_invoice(db, project, author, kind, reference):
     baseline, sums = finance_view(db, project["id"])
     if not baseline:
         raise ValueError("Acknowledge an OFC before preparing construction invoices.")
-    existing = entries(db, project["id"], "invoice")
+    existing = [row for row in entries(db, project["id"], "invoice") if row["status"] != "Voided"]
     if any(row["data"]["kind"] == kind and row["data"]["period"] == reference for row in existing):
         raise ValueError("An invoice draft already exists for that milestone or billing month.")
     used = {item for row in existing for item in row["data"].get("adjustments", [])}

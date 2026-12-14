@@ -48,6 +48,9 @@ def proposal_pdf(row, project):
         if snapshot.get(key):
             paragraph(label, "Heading2")
             paragraph(snapshot[key])
+    if snapshot.get("drawings"):
+        paragraph("Drawing references", "Heading2")
+        table([(f'{item["sheet"]} {item["title"]}', item["revision"]) for item in snapshot["drawings"]])
     if snapshot["type"] == "Opinion of Forecasted Costs":
         paragraph("OFC acknowledgment", "Heading2")
         paragraph("Acknowledgment establishes the current scope and forecast and begins pre-construction. "

@@ -13,7 +13,7 @@ os.environ["CEDAR_WEBSITE_LEAD_SECRET"] = "test-intake-key"
 
 from portal.app import app
 from portal.db import database
-from portal.domain import entries, finance_view, uid
+from portal.domain import entries, finance_view, now, uid
 
 app.config["TESTING"] = True
 
@@ -130,11 +130,28 @@ class PortalWorkflow(unittest.TestCase):
         self.assertEqual(result["requests"], -22_600)
         self.assertEqual(result["complete"], 54_022_600)
         self.assertEqual(result["due"], 3_127_400)
+        monthly = self.post(owner, f"/p/{pid}/invoices", {"kind": "Monthly", "billing_month": now()[:7]})
+        monthly_id = monthly.location.split("/")[-1]
+        with database() as db:
+            monthly_row = next(r for r in entries(db, pid, "invoice") if r["id"] == monthly_id)
+        self.assertEqual(monthly_row["data"]["total"], 45_200)
+        self.act(owner, pid, monthly_id, "discard")
+        revised_monthly = self.post(owner, f"/p/{pid}/invoices", {"kind": "Monthly", "billing_month": now()[:7]})
+        self.assertNotEqual(monthly.location, revised_monthly.location)
         index = self.add(owner, pid, "plan", "Foundation plan", revision="A", sheet="A01",
                          audience="shared", upload=(io.BytesIO(b"%PDF-minimal"), "test.pdf"))
         self.assertEqual(trade.get(f"/p/{pid}/r/{index}/download").status_code, 404)
         self.act(owner, pid, index, "publish")
         self.assertEqual(trade.get(f"/p/{pid}/r/{index}/download").status_code, 200)
+        design = self.add(owner, pid, "proposal", "Final design drawings", type="Final Design Sign-off",
+                          signatures="1", tax="13", drawing_ids=index)
+        self.act(owner, pid, design, "issue")
+        self.act(one, pid, design, "sign", confirm_signature="yes")
+        revised = self.add(owner, pid, "plan", "Foundation plan B", revision="B", sheet="A01",
+                           audience="shared", upload=(io.BytesIO(b"%PDF-revised"), "test.pdf"))
+        self.act(owner, pid, revised, "publish")
+        self.assertEqual(one.get(f"/p/{pid}/r/{index}/download").status_code, 404)
+        self.assertEqual(one.get(f"/p/{pid}/r/{design}/drawings/{index}").data, b"%PDF-minimal")
 
     def test_website_intake(self):
         client = app.test_client()

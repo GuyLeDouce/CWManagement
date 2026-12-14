@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS projects (
     phase TEXT NOT NULL, due TEXT NOT NULL DEFAULT '', closeout BIGINT NOT NULL,
     created TEXT NOT NULL, construction_authorized TEXT, authorized_by TEXT
 );
+CREATE TABLE IF NOT EXISTS project_defaults (
+    project TEXT PRIMARY KEY REFERENCES projects(id), payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS project_locations (
     project TEXT PRIMARY KEY REFERENCES projects(id), latitude REAL NOT NULL, longitude REAL NOT NULL
 );
