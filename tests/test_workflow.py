@@ -52,6 +52,36 @@ class PortalWorkflow(unittest.TestCase):
     def act(self, c, pid, row, name, **form):
         return self.post(c, f"/p/{pid}/r/{row}/action", {"action": name, **form})
 
+    def test_remove_scope(self):
+        import re
+        owner=self.login("owner@example.test","owner-test-password")
+        pid=self.post(owner,"/projects",dict(name="Removal test",address="Lake",closeout="10000")).location.split("/")[-1]
+        base=f"/p/{pid}"
+        def apply():
+            self.post(owner,base+"/layout/spec",dict(layout="Preconstruction"))
+        def rows():
+            with database() as db:
+                return entries(db,pid,"spec",space="build")
+        def version(path):
+            return re.search('name="version" value="([^"]+)"',owner.get(path).text)[1]
+        apply()
+        self.assertEqual(len(rows()),3)
+        group=base+"/scope/remove?template=Preconstruction"
+        old=version(group)
+        first,second,third=rows()
+        self.act(owner,pid,first["id"],"publish")
+        self.post(owner,group,dict(version=old))
+        self.assertEqual(len(rows()),3)
+        item=base+"/scope/remove?item="+second["id"]
+        self.assertEqual(owner.get(item+"&space=design").status_code,404)
+        self.post(owner,item,dict(version=version(item)))
+        self.assertEqual(len(rows()),2)
+        self.post(owner,group,dict(version=version(group)))
+        self.assertEqual([r["status"] for r in rows()],["Published"])
+        apply()
+        self.assertEqual(len(rows()),3)
+        self.assertIn("Applied templates",owner.get(base+"/t/spec").text)
+
     def test_project_approval_ordering_and_accounting(self):
         owner = self.login("owner@example.test", "owner-test-password")
         self.assertEqual(owner.get("/").status_code, 200)
@@ -94,6 +124,9 @@ class PortalWorkflow(unittest.TestCase):
         proposal = self.add(owner, pid, "proposal", "Pilot OFC", type="Opinion of Forecasted Costs",
                             signatures="2", tax="13", estimate_ids=estimate, spec_ids=spec)
         self.assertEqual(owner.get(f"/p/{pid}/r/{proposal}/download").mimetype,"application/pdf")
+        removal=f"/p/{pid}/scope/remove?item={spec}"
+        self.assertEqual(one.get(removal).status_code,403)
+        self.assertIn("In proposal",owner.get(removal).text)
         self.act(owner, pid, proposal, "issue")
         pdf = one.get(f"/p/{pid}/r/{proposal}/download")
         self.assertEqual(pdf.status_code, 200)

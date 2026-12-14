@@ -192,3 +192,35 @@ document.querySelectorAll('[data-all]').forEach(btn=>btn.addEventListener('click
   const value=![...options].every(o=>o.selected);
   for(const option of options)option.selected=value;
 }));
+
+// The same native popover supports touch, keyboard and secondary clicks.
+function positionOptions(menu, x, y) {
+  menu.style.left = Math.max(8, Math.min(x, innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top = Math.max(8, Math.min(y, innerHeight-menu.offsetHeight-8))+'px';
+}
+document.querySelectorAll('.row-more').forEach(button=>{
+  const menu=button.popoverTargetElement;
+  if (!menu) return;
+  button.addEventListener('click',event=>{
+    event.preventDefault();
+    const rect=button.getBoundingClientRect();
+    menu.togglePopover();
+    positionOptions(menu,rect.right-menu.offsetWidth,rect.bottom);
+    if (menu.matches(':popover-open')) menu.querySelector('a').focus({preventScroll:true});
+  });
+  button.closest('[data-options]').addEventListener('contextmenu',event=>{
+    if (event.shiftKey || menu.contains(event.target) || window.getSelection().toString()) return;
+    event.preventDefault();
+    menu.showPopover();
+    positionOptions(menu,event.clientX,event.clientY);
+    menu.querySelector('a').focus({preventScroll:true});
+  });
+  menu.querySelector('[data-copy-link]').addEventListener('click',async event=>{
+    const link=new URL(event.currentTarget.dataset.copyLink,location.href).href;
+    try {
+      await navigator.clipboard.writeText(link);
+      menu.querySelector('[data-copy-link]').textContent='Link copied';
+      setTimeout(()=>menu.querySelector('[data-copy-link]').textContent='Copy link',1500);
+    } catch { window.prompt('Copy this link',link); }
+  });
+});

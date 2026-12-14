@@ -1,7 +1,22 @@
 {% extends "base.html" %}
 {% block body %}
+{% macro options(row) %}
+{% set link=url_for('detail',pid=project.id,identifier=row.id) %}
+<button class="row-more" type="button" aria-label="Options for {{ row.title }}" popovertarget="opts-{{ row.id }}">•••</button>
+<div popover id="opts-{{ row.id }}" class="row-options">
+<strong>{{ row.title }}</strong>
+<a href="{{ link }}">Open</a><a href="{{ link }}" target="_blank" rel="noopener">Open in new tab ↗</a>
+{% if editable(row) %}<a href="{{ url_for('form_record',pid=project.id,identifier=row.id) }}">Edit</a>{% endif %}
+<button type="button" data-copy-link="{{ link }}">Copy link</button>
+{% if row.kind in ['plan','file','photo'] or (row.kind=='proposal' and (row.data.snapshot or is_management)) %}<a href="{{ url_for('download',pid=project.id,identifier=row.id) }}">{{ 'Preview PDF' if row.kind=='proposal' else 'Download' }}</a>{% endif %}
+{% if is_management and row.kind=='spec' and row.status=='Draft' %}<a class="danger-link" href="{{ url_for('remove_scope',pid=project.id,item=row.id) }}">Remove from project…</a>{% endif %}
+</div>
+{% endmacro %}
+{% if applied %}<section class="card rollup"><h2>Applied templates</h2>
+{% for key,group in applied.items() %}<div class="applied-row"><span>{{ group.name }} · {{ group.drafts }} of {{ group.total }} drafts</span>{% if group.drafts %}<a class="btn secondary" href="{{ url_for('remove_scope',pid=project.id,template=key) }}">Remove drafts…</a>{% else %}<small>Locked</small>{% endif %}</div>{% endfor %}</section>{% endif %}
+
 {% if kind=='schedule' %}<nav class="spaces">{% for mode,label in [('timeline','Gantt'),('calendar','Calendar'),('baseline','Baseline')] %}<a href="{{ url_for('planning',pid=project.id,mode=mode) }}">{{ label }}</a>{% endfor %}</nav>{% endif %}
-{% if rows and kind not in ['finance','estimate','budget'] %}<div class="rollup"><input type="search" data-find=".record-row,.media-grid>a" placeholder="Filter {{ labels[kind]|lower }}"></div>{% endif %}
+{% if rows and kind not in ['finance','estimate','budget'] %}<div class="rollup"><input type="search" data-find=".record-row,.media-grid>.photo-wrap" placeholder="Filter {{ labels[kind]|lower }}"></div>{% endif %}
 <div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('project_home',pid=project.id) }}">{{ project.name }}</a> / {{ labels[kind] }}</div><h1>{{ labels[kind] }}</h1></div>{% if may_create %}<a class="btn" href="{{ url_for('form_record',pid=project.id,kind=kind) }}">{{ icon('plus') }} {{ {'spec':'Add item','warranty':'New warranty request','change':'New request','message':'New message','log':'Add entry','photo':'Upload media','file':'Upload file','plan':'Upload drawing','proposal':'New proposal','schedule':'Add task','todo':'Add to-do','estimate':'Add estimate group','bid':'New bid package','po':'New purchase order','bill':'Record bill','inventory':'Add stock item'}.get(kind,'Add record') }}</a>{% endif %}</div>
 {% if kind=='estimate' %}<div class="card rollup"><div class="card-head"><div><h2>Estimate worksheet</h2><p>Measurements, formulas, fees and price per square foot</p></div><a class="btn" href="{{ url_for('worksheet',pid=project.id) }}">Open worksheet</a></div>
 {% if starters %}<details><summary>Combine templates and link specifications</summary><form method="post" class="stack" action="{{ url_for('apply_starter',pid=project.id,kind=kind) }}">{{ shield() }}<input type="hidden" name="scope" value="yes"><div class="cw-grid">{% for key,v in starters.items() if key.startswith('source-') %}<label class="checkbox"><input type="checkbox" name="layout" value="{{ key }}">{{ v[0] }}</label>{% endfor %}</div><p>Creates matching draft scope and estimate groups. Existing priced specifications and published scope stay unchanged.</p><button class="btn">Apply selected templates</button></form></details>{% endif %}</div>{% endif %}
@@ -30,16 +45,16 @@
 {% if kind == 'estimate' %}
 <section class="card table-scroll"><table><thead><tr><th>Group / cost code</th><th>Type</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Extended</th><th>Sell before tax</th><th>Share</th></tr></thead>
 {% set sell=rows|sum(attribute='data.sell') %}
-{% for row in rows %}<tbody><tr><td colspan="5"><a href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><strong>{{ row.title }}</strong> · {{ row.data.category }}</a></td><td>{{ money(row.data.cost) }}</td><td>{{ money(row.data.sell) }}</td><td>{{ (100*row.data.sell/sell)|round(1) if sell else 0 }}%</td></tr>
+{% for row in rows %}<tbody data-options><tr><td colspan="5">{{ options(row) }}<a href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><strong>{{ row.title }}</strong> · {{ row.data.category }}</a></td><td>{{ money(row.data.cost) }}</td><td>{{ money(row.data.sell) }}</td><td>{{ (100*row.data.sell/sell)|round(1) if sell else 0 }}%</td></tr>
 {% for l in row.data.lines %}<tr><td>{{ l.code }} {{ l.name }}</td><td>{{ l.cost_type }}</td><td>{{ l.quantity }}</td><td>{{ l.unit }}</td><td>{{ money(l.price) if l.price is not none else "Review" }}</td><td>{{ money(l.total) }}</td><td colspan="2"></td></tr>{% endfor %}</tbody>{% endfor %}
 <tfoot><tr><th colspan="5">Estimate total</th><th>{{ money(rows|sum(attribute='data.cost')) }}</th><th>{{ money(sell) }}</th><th></th></tr></tfoot></table></section>
 {% elif kind == 'photo' %}
-<div class="media-grid">{% for row in rows %}<a class="card" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">{% if row.data.get('media','').startswith('video') %}<video muted preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}" loading="lazy">{% endif %}<strong>{{ row.title }}</strong><span class="status">{{ row.status }}</span></a>{% endfor %}</div>
+<div class="media-grid">{% for row in rows %}<div class="photo-wrap" data-options>{{ options(row) }}<a class="card" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">{% if row.data.get('media','').startswith('video') %}<video muted preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}" loading="lazy">{% endif %}<strong>{{ row.title }}</strong><span class="status">{{ row.status }}</span></a></div>{% endfor %}</div>
 {% else %}
 {% set buckets = rows|groupby('data.category', default='General') if kind == 'spec' else [('',rows)] %}
 {% for category,items in buckets %}
 <section class="card collection">{% if category %}<details open><summary>{{ category }} · {{ items|length }}</summary>{% endif %}{% for row in items %}
-<a class="list-row linked record-row" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">
+<div class="action-wrap record-row" data-options><a class="list-row linked record-row-inner" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">
 <div class="record-icon">{{ icon(kind) }}</div><div class="record-heading"><strong>{{ row.title }}</strong>
 {% if row.kind == 'schedule' %}<small>{{ 100 if row.status=='Complete' else row.data.get('progress',0) }}% · {{ row.data.get('start') or 'Date to be confirmed' }}{% if row.data.get('finish') %} → {{ row.data.finish }}{% endif %}</small>
 {% elif row.kind == 'spec' %}<small>{{ row.data.get('type','') }}{% if row.data.get('room') %} · {{ row.data.room }}{% endif %}{% if row.data.get('due') %} · Due {{ row.data.due }}{% endif %}</small>{% if row.body %}<span class="row-description">{{ row.body }}</span>{% endif %}
@@ -50,7 +65,7 @@
 {% else %}<small>{{ row.data.get('type') or row.data.get('category') or row.created[:10] }}</small>{% endif %}</div>
 {% if kind == 'spec' and (is_management or g.user.role == 'client') and row.data.get('allowance') %}<strong class="row-value">{{ money(row.data.allowance) }}</strong>{% endif %}
 {% if kind == 'invoice' %}<strong class="row-value">{{ money(row.data.get('posted_total', row.data.total)) }}</strong>{% endif %}
-<span class="status">{{ row.status }}</span>{{ icon('right') }}</a>
+<span class="status">{{ row.status }}</span>{{ icon('right') }}</a>{{ options(row) }}</div>
 {% endfor %}{% if category %}</details>{% endif %}</section>
 {% endfor %}
 {% endif %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="breadcrumb">{{ project.name }} / {{ g.space|title }} / Specs &amp; Selections</div>
+<h1>Review draft removal</h1>
+<p>Only the drafts listed for removal will be deleted from this project. Master templates and estimate lines stay in place. Project edits to removed drafts cannot be restored.</p>
+{% if keep %}<section class="card"><h2>Keeping {{ keep|length }}</h2>
+{% for r,reason in keep %}<p>{{ r.title }} · {{ reason }}</p>{% endfor %}</section>{% endif %}
+{% if remove %}<section class="card"><h2>Removing {{ remove|length }}</h2>
+{% for r in remove %}<p>{{ r.data.room or r.data.category }} · {{ r.title }}{% if r.data.linked_estimate %} · Estimate retained{% endif %}</p>{% endfor %}</section>{% endif %}
+<form method="post" class="buttons">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><a class="btn secondary" href="{{ back }}">Cancel</a>{% if remove %}<button class="btn remove-scope">Delete {{ remove|length }} draft{{ 's' if remove|length!=1 }}</button>{% endif %}</form>
+{% endblock %}

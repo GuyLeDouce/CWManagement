@@ -459,8 +459,17 @@ def module(pid, kind):
         starters = layouts(db, kind) if g.user["role"] in MANAGEMENT else {}
         if kind in {"estimate","schedule"}:
             rows.sort(key=lambda r: (r["data"].get("start") or "9999", r["data"].get("sequence", 999)))
+        applied={}
+        if kind=="spec" and g.user["role"] in MANAGEMENT:
+            for row in rows:
+                key=spec_template(row)
+                if key:
+                    name=row["data"].get("source_name") or starters.get(key,(row["data"].get("category") or key,))[0]
+                    group=applied.setdefault(key,dict(name=name,total=0,drafts=0))
+                    group["total"]+=1
+                    group["drafts"]+=int(row["status"]=="Draft")
         budget = budget_totals(db, pid) if kind == "budget" else []
-    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
+    return render_template("module.html", applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -1294,6 +1303,51 @@ def proposal_drawing(pid, identifier, drawing_id):
             abort(404)
     return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=True,
                      download_name=asset["filename"], conditional=True)
+
+def spec_template(row):
+    return row["data"].get("layout_row","").rpartition("/")[0]
+
+@app.route("/p/<pid>/scope/remove",methods=["GET","POST"])
+def remove_scope(pid):
+    require_role(MANAGEMENT)
+    single, template = request.args.get("item"), request.args.get("template")
+    if bool(single)==bool(template):
+        abort(400)
+    writing=request.method=="POST"
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:
+            db.lock(pid)
+        scope=[r for r in entries(db,pid,"spec") if (r["id"]==single if single else spec_template(r)==template)]
+        if not scope:
+            abort(404)
+        protected={}
+        for r in entries(db,pid,space="all"):
+            if r["parent"]:
+                protected[r["parent"]]="Has attached records or discussion"
+            if r["kind"]=="proposal":
+                for ref in r["data"].get("spec_ids",[]):
+                    protected[ref]="In proposal · "+r["title"]
+            if r["kind"]=="change":
+                protected[r["data"].get("spec_id")]="Linked client request · "+r["title"]
+        remove,keep=[],[]
+        for r in scope:
+            reason=r["status"] if r["status"]!="Draft" else protected.get(r["id"])
+            if reason:
+                keep.append((r,reason))
+            else:
+                remove.append(r)
+        version=records.version(sorted((r["id"],records.version(r)) for r in remove))
+        back=url_for("module",pid=pid,kind="spec")
+        if writing:
+            if not remove or request.form.get("version")!=version:
+                flash("Nothing removed. Review the current drafts before confirming.","error")
+            else:
+                for r in remove:
+                    db.run("DELETE FROM entries WHERE id=? AND project=? AND kind='spec' AND status='Draft'",(r["id"],pid))
+                flash(f"Removed {len(remove)} draft(s). Estimates and master templates are unchanged.","success")
+            return redirect(back)
+        return render_template("remove_scope.html",project=project,remove=remove,keep=keep,back=back,version=version)
 
 @app.post("/p/<pid>/layout/<kind>")
 def apply_starter(pid, kind):

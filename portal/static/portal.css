@@ -54,3 +54,17 @@ h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(29px,4.2vw,47px);line-height:1.08;
 .day a,.planning small{display:block;font-size:12px}
 .day a{padding:5px;background:#e2f4f2;border-radius:4px;margin:3px 0}
 .late{color:#ab4218;font-weight:700}
+
+.action-wrap,.applied-row{display:flex;align-items:center;gap:8px}
+.applied-row{justify-content:space-between;flex-wrap:wrap;padding:10px 0}
+.action-wrap[hidden],.photo-wrap[hidden]{display:none}
+.action-wrap .record-row-inner{flex:1;min-width:0;justify-content:start}
+.row-more{background:#edf5f6;color:#164758;border:0;min-width:40px;height:40px;border-radius:10px;cursor:pointer;letter-spacing:1px}
+.row-more:hover,.row-more:focus-visible{background:#cceceb}
+.row-options{position:fixed;inset:auto;margin:0;padding:6px;width:min(245px,93vw);max-height:90vh;overflow:auto;border:1px solid #d2e2e6;border-radius:12px;box-shadow:0 10px 35px #062b4238;background:white;white-space:normal}
+.row-options :is(a,button,strong){display:block;text-align:left;padding:10px 12px;width:100%;color:#14374c;font:inherit;font-size:14px;background:none;border:none;border-radius:7px;overflow-wrap:anywhere}
+.row-options strong{font-weight:700;border-bottom:1px solid #e2ebec}
+.row-options :is(a,button):hover{background:#edf6f7;cursor:pointer}
+.row-options .danger-link{color:#a12d25}
+.btn.remove-scope{background:#a12d25;color:white}
+.photo-wrap{position:relative}.photo-wrap .row-more{position:absolute;right:8px;top:8px;z-index:1}.photo-wrap>a{display:block}
