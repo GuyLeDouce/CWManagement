@@ -28,6 +28,7 @@
 <div class="label-pair"><span>Subtotal</span><strong>{{ money(snap.subtotal) }}</strong></div><div class="label-pair"><span>HST</span><strong>{{ money(snap.tax) }}</strong></div><div class="label-pair"><span>Total including tax</span><strong>{{ money(snap.total) }}</strong></div>
 <h3>Signatures</h3>{% for signature in row.data.get('signed',[]) %}<div class="label-pair"><span>{{ signature.name }}</span><strong>{{ signature.at[:10] }}</strong></div>{% endfor %}<p class="muted">{{ row.data.get('signed',[])|length }} of {{ snap.signatures }} client signatures recorded</p>
 {% endif %}{% endif %}
+{% if row.kind=='change' and row.data.lines %}<h3>Adjustment breakdown</h3>{% for line in row.data.lines %}<div class="label-pair"><span>{{ line.name }}</span><strong>{{ money(line.total) }}</strong></div>{% endfor %}{% endif %}
 {% if row.kind == 'invoice' %}
 <div class="table-scroll"><table><thead><tr><th>Item</th><th>Before tax</th><th>Tax</th><th>Total</th></tr></thead><tbody>{% for line in row.data.lines %}<tr><td>{{ line.title }}</td><td>{{ money(line.amount) }}</td><td>{{ money(line.tax) }}</td><td>{{ money(line.total) }}</td></tr>{% endfor %}</tbody></table></div>
 <div class="label-pair"><span>{{ 'QuickBooks total' if row.status == 'Reconciled' else 'Draft total' }}</span><strong>{{ money(row.data.get('posted_total',row.data.total)) }}</strong></div>
@@ -35,6 +36,8 @@
 <div class="label-pair"><span>Payment received</span><strong>{{ money(row.data.payments) }}</strong></div><div class="label-pair"><span>Credits</span><strong>{{ money(row.data.qb_credit) }}</strong></div>{% endif %}
 {% endif %}
 {% if row.kind == 'change' and row.status != 'Requested' %}<div class="label-pair"><span>Adjustment including tax</span><strong>{{ money(row.data.total) }}</strong></div>{% if row.data.get('schedule_impact') %}<div class="label-pair"><span>Schedule impact</span><strong>{{ row.data.schedule_impact }}</strong></div>{% endif %}{% if row.data.get('accepted_at') %}<p>Accepted by {{ row.data.accepted_name }} on {{ row.data.accepted_at[:10] }}</p>{% endif %}{% endif %}
+{% if row.kind=='schedule' and row.data.baseline %}<p>Original schedule · {{ row.data.baseline|join(' → ') }}</p>{% endif %}
+{% if row.kind=='spec' and is_management and row.data.decisions %}<details><summary>Decision history</summary>{% for decision in row.data.decisions %}<p>{{ decision.at[:10] }} · {{ decision.option }} · {{ decision.by }} {{ '(on behalf of client)' if decision.delegated }}</p>{% endfor %}</details>{% endif %}
 {% if row.kind == 'schedule' and predecessors %}<h3>Predecessors</h3>{% for prior in predecessors %}<a class="list-row linked" href="{{ url_for('detail',pid=project.id,identifier=prior.id) }}">{{ prior.title }} <span class="status">{{ prior.status }}</span></a>{% endfor %}{% endif %}
 {% if row.kind == 'schedule' %}{% for key,label in [('start','Start'),('finish','Finish'),('completed_at','Completed')] if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span><strong>{{ row.data[key][:10] }}</strong></div>{% endfor %}{% endif %}
 {% if row.kind == 'log' %}{% if row.data.get('weather') %}<div class="label-pair"><span>Weather</span><strong>{{ row.data.weather }}</strong></div>{% endif %}{% if row.data.get('flag') %}<div class="notice">{{ row.data.flag }}</div>{% endif %}{% endif %}

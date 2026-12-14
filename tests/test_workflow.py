@@ -128,6 +128,12 @@ class PortalWorkflow(unittest.TestCase):
         self.post(owner, f"/p/{pid}/invoices/{draft}/reconcile",
                   {"reference": "QB-100", "amount": "56274", "payments": "25000", "qb_credit": "0"})
         self.assertEqual(one.get(f"/p/{pid}/r/{draft}").status_code, 200)
+        self.post(owner,f"/p/{pid}/invoices?space=design",dict(kind="Design",title="Visit",amount="100",tax="13"))
+        with database() as db:
+            ref = entries(db,pid,"invoice",space="design")[0]["id"]
+        self.post(owner,f"/p/{pid}/invoices/{ref}/reconcile",dict(reference="qb-100",amount="113",payments="20"))
+        with database() as db:
+            self.assertEqual(entries(db,pid,"invoice",space="design")[0]["status"],"Draft")
         with database() as db:
             result = finance_view(db, pid)[1]
         self.assertEqual(result["ofc"], 56_500_000)
@@ -157,6 +163,39 @@ class PortalWorkflow(unittest.TestCase):
         self.act(owner, pid, revised, "publish")
         self.assertEqual(one.get(f"/p/{pid}/r/{index}/download").status_code, 404)
         self.assertEqual(one.get(f"/p/{pid}/r/{design}/drawings/{index}").data, b"%PDF-minimal")
+
+    def test_parallel_workspaces(self):
+        owner = self.login("owner@example.test", "owner-test-password")
+        path = self.post(owner, "/projects", {"name":"Parallel", "closeout":"10000"}).location
+        pid = path.split("/")[-1]
+        self.assertEqual(owner.get("/company/template").status_code, 200)
+        for kind, key, count in [("spec","2000 Main floor",21),("estimate","Construction cost codes",12),
+                                 ("schedule","Construction sequence",16)]:
+            for _ in range(2):
+                self.post(owner,path+"/layout/"+kind,{"layout":key})
+            with database() as db:
+                rows = [r for r in entries(db,pid,kind) if r["data"].get("layout_row")]
+                self.assertEqual(len(rows),count)
+                self.assertTrue(all(r["status"]=="Draft" for r in rows))
+            self.assertEqual(owner.get(path+"/t/"+kind).status_code,200)
+            self.assertEqual(owner.get(path+"/r/"+rows[0]["id"]+"/edit").status_code,200)
+        self.assertNotIn(b"Great room",owner.get(path+"/t/spec?space=design").data)
+        self.assertIn(b"Design services",owner.get(path+"/t/invoice?space=design").data)
+        self.assertIn(b"Design Services Proposal",owner.get(path+"/t/proposal/new?space=design").data)
+        self.assertNotIn(b"Design Services Proposal",owner.get(path+"/t/proposal/new").data)
+        draft = self.post(owner,path+"/invoices?space=design",dict(kind="Design",title="Survey",amount="100",tax="13"))
+        self.assertIn(b"Survey",owner.get(draft.location).data)
+        self.assertNotIn(b"Survey",owner.get(path+"/t/invoice").data)
+        with database() as db:
+            invoice = entries(db,pid,"invoice",space="design")[0]
+            self.assertEqual(invoice["data"]["total"],11300)
+        self.post(owner,path+"/invoices/"+invoice["id"]+"/reconcile",dict(reference="DES-1",amount="113",payments="20"))
+        with database() as db:
+            self.assertEqual(finance_view(db,pid,"design")[1]["due"],9300)
+            self.assertEqual(finance_view(db,pid,"build")[1]["due"],0)
+            self.assertEqual(finance_view(db,pid,"all")[1]["payments"],2000)
+        self.assertIn(b"$93.00",owner.get(path+"?space=design").data)
+        self.assertEqual(owner.get("/company/report").status_code,200)
 
     def test_single_use_owner_setup(self):
         client = app.test_client()

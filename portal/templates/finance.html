@@ -1,5 +1,5 @@
 <dl class="finance-list">
-<div><dt>OFC</dt><dd>{{ money(finance.ofc) }}</dd></div>
+<div><dt>{{ 'Signed fees + OFC' if combined is defined and finance is sameas combined else 'Signed design fees' if g.space=='design' else 'OFC' }}</dt><dd>{{ money(finance.ofc) }}</dd></div>
 <div><dt>Selections</dt><dd>{{ money(finance.selections) }}</dd></div>
 <div><dt>Client Requests</dt><dd>{{ money(finance.requests) }}</dd></div>
 <div class="finance-break"><dt>Adjusted Price</dt><dd>{{ money(finance.adjusted) }}</dd></div>

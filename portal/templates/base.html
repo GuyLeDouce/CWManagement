@@ -43,6 +43,14 @@
 {% else %}<div class="layout wide">{% endif %}
 <main class="main">
 {% for category,message in get_flashed_messages(with_categories=true) %}<div role="status" class="notice {{ category }}">{{ message }}</div>{% endfor %}
+{% if project and g.user %}
+<nav class="spaces" aria-label="Project workspace">
+{% for space in ['design','build'] %}
+<a class="{{ 'current' if space == g.space and kind != 'warranty' }}" href="{{ url_for('module',pid=project.id,kind=kind,space=space) if request.endpoint=='module' and kind!='warranty' else url_for('project_home',pid=project.id,space=space) }}">{{ space|title }}</a>
+{% endfor %}
+{% if 'warranty' in role_tabs(g.user.role) %}<a class="{{ 'current' if kind=='warranty' }}" href="{{ url_for('module',pid=project.id,kind='warranty') }}">Warranty</a>{% endif %}
+<small>{{ project.name }} · {{ g.space|title if kind!='warranty' else 'Handover' }}</small></nav>
+{% endif %}
 {% block body %}{% endblock %}
 </main>
 </div>

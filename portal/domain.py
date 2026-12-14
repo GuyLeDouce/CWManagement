@@ -4,7 +4,18 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from flask import abort
+from flask import abort, g, has_request_context
+
+SCOPED = {"estimate","proposal","change","invoice","bid","po","bill","spec","schedule"}
+
+def workspace():
+    return getattr(g, "space", "build") if has_request_context() else "build"
+
+def account(row):
+    if row["kind"] == "proposal":
+        return "build" if row["data"].get("type") == "Opinion of Forecasted Costs" else "design"
+    return row["data"].get("space", "build")
+
 
 from .catalog import CREW, FINANCE, MANAGEMENT, MILESTONES, PARTNERS, tabs
 
@@ -41,17 +52,22 @@ def entry(db, identifier, project=None):
         abort(404)
     return parse_entry(row)
 
-def entries(db, project=None, kind=None):
+def entries(db, project=None, kind=None, *, space=None):
     clause = "project = ?" if project else "project IS NULL"
     args = [project] if project else []
     if kind:
         clause += " AND kind = ?"
         args.append(kind)
-    return [parse_entry(row) for row in db.all(f"SELECT * FROM entries WHERE {clause} ORDER BY created DESC, id", args)]
+    rows = [parse_entry(row) for row in db.all(f"SELECT * FROM entries WHERE {clause} ORDER BY created DESC, id", args)]
+
+    selected = space or workspace()
+    return [r for r in rows if selected == "all" or r["kind"] not in SCOPED or account(r) == selected]
 
 def insert(db, project, kind, title, author, *, status="Draft", audience="management", partner=None,
            parent=None, body="", data=None):
     identifier = uid()
+    if project and kind in SCOPED:
+        data = {"space": workspace(), **(data or {})}
     timestamp = now()
     db.run(
         "INSERT INTO entries(id,project,kind,title,status,audience,partner,author,parent,body,payload,created,updated)"
@@ -95,10 +111,18 @@ def visible(row, user):
         return audience == "shared" and row["kind"] in {"schedule", "file", "photo", "plan"}
     return False
 
-def finance_view(db, project):
-    all_rows = entries(db, project)
+def finance_view(db, project, space=None):
+    space = space or workspace()
+    if space == "all":
+        baseline, build = finance_view(db, project, "build")
+        design = finance_view(db, project, "design")[1]
+        return baseline, {k: build[k] + design[k] for k in build}
+    all_rows = entries(db, project, space=space)
     baseline = next((r for r in all_rows if r["kind"] == "proposal" and r["status"] == "Acknowledged"), None)
     ofc = baseline["data"]["snapshot"]["total"] if baseline else 0
+    if space == "design":
+        ofc = sum(r["data"]["snapshot"]["total"] for r in all_rows
+                  if r["kind"] == "proposal" and r["status"] == "Signed")
     result = {"ofc": ofc, "selections": 0, "requests": 0, "invoiced": 0, "payments": 0, "due": 0, "pending": 0}
     for row in all_rows:
         data = row["data"]
@@ -132,7 +156,9 @@ def create_draw_schedule(db, project, user):
 
 def draft_invoice(db, project, author, kind, reference):
     baseline, sums = finance_view(db, project["id"])
-    if not baseline:
+    if workspace() == "design" and kind != "Monthly":
+        raise ValueError("Draws belong to Build.")
+    if not baseline and workspace() == "build":
         raise ValueError("Acknowledge an OFC before preparing construction invoices.")
     existing = [row for row in entries(db, project["id"], "invoice") if row["status"] != "Voided"]
     if any(row["data"]["kind"] == kind and row["data"]["period"] == reference for row in existing):

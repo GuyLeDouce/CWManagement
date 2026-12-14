@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
@@ -19,6 +19,8 @@ from .catalog import (AUDIENCES, COMPANY, COMPANY_FIELDS, CREW, DESIGN_OUTLINE, 
 from .db import URL, database, initialize
 from .domain import (create_draw_schedule, draft_invoice, entries, entry, finance_view, insert,
                      integer_money, milestone_amounts, money, now, prorate, uid, update, visible)
+from .domain import SCOPED, account as record_account
+from .layouts import apply_layout, layouts, FAMILIES
 from .pdf_export import proposal_pdf
 from .weather import latest_observation
 
@@ -37,8 +39,14 @@ initialize()
 seed_owner()
 check_configured_smtp(app.logger)
 
+@app.url_defaults
+def keep_space(endpoint, values):
+    if "pid" in values and getattr(g, "space", None) == "design" and endpoint not in {"authorize","manage_project"}:
+        values.setdefault("space", "design")
+
 @app.before_request
 def load_user():
+    g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
     if request.endpoint in {"static", "health", "website_lead"}:
         return
     g.app_logger = app.logger
@@ -53,6 +61,11 @@ def load_user():
             account = db.one("SELECT id,email,name,role,password FROM users WHERE id=? AND disabled=0", (session["uid"],))
             if account and account["password"] and hmac.compare_digest(digest(account.pop("password")), session.get("auth", "")):
                 g.user = account
+                args = request.view_args or {}
+                if args.get("identifier") and args.get("pid"):
+                    record = entry(db, args["identifier"], args["pid"])
+                    if record["kind"] in SCOPED:
+                        g.space = record_account(record)
     if not g.user and not (request.blueprint == "auth" or request.endpoint == "help_page"):
         return redirect(url_for("auth.login"))
 
@@ -145,7 +158,9 @@ def read_list(key, mode):
             rates = request.form.getlist(key + "_price")
             quantity = read_decimal(quantities[number] if number < len(quantities) else "1")
             price = integer_money(rates[number] if number < len(rates) else 0)
-            data.append({"name": name, "quantity": str(quantity), "price": price,
+            extra = {k: (request.form.getlist(key+"_"+k) + [""]*len(raw))[number][:80]
+                     for k in ("unit","code","cost_type")}
+            data.append({**extra, "name": name, "quantity": str(quantity), "price": price,
                          "total": int((quantity * price).quantize(Decimal(1), rounding="ROUND_HALF_UP"))})
         else:
             prices = request.form.getlist(key + "_price")
@@ -199,6 +214,10 @@ def read_fields(db, kind, project, old=None):
         elif mode == "milestone" and value not in {"", *(str(i) for i in range(len(MILESTONES)))}:
             raise ValueError("Choose a valid milestone.")
         payload[key] = value
+    if kind == "proposal" and "space" in request.args and (payload["type"] == "Opinion of Forecasted Costs") != (g.space == "build"):
+        raise ValueError("Choose a proposal for the current workspace.")
+    if kind == "schedule" and g.space == "design" and payload.get("milestone"):
+        raise ValueError("Use Build to schedule draws.")
     if kind == "spec":
         for option in payload["options"]:
             picture_id = option["image"]
@@ -217,7 +236,11 @@ def read_fields(db, kind, project, old=None):
         payload["cost"] = base
         payload["sell"] = (int((Decimal(base) * 10_000 / (10_000 - rate)).quantize(Decimal(1), rounding="ROUND_HALF_UP"))
                            if payload["pricing"] == "Margin" else base + prorate(base, rate))
+        for key in ("architectural","interior","administration","operations","management"):
+            payload["sell"] += prorate(base, payload[key])
     if kind == "change":
+        if payload["lines"]:
+            payload["estimate_amount"] = sum(line["total"] for line in payload["lines"])
         subtotal = payload["estimate_amount"]
         payload["total"] = subtotal + prorate(subtotal, payload["tax"])
     return payload
@@ -326,9 +349,10 @@ def project_home(pid):
                    and (row["kind"] != "spec" or row["data"].get("type") == "Selection")]
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
         photos = [row for row in rows if row["kind"] == "photo"][:4]
+        combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", project=project, finance=finances, schedule=schedule,
+    return render_template("home.html", project=project, finance=finances, combined=combined, schedule=schedule,
                            actions=actions[:8], updates=updates, photos=photos,
                            may_authorize=role in settings["construction_roles"],
                            early_due=bool(project["due"] and project["due"] <= now()[:10] and not project["construction_authorized"]))
@@ -419,8 +443,11 @@ def module(pid, kind):
         elif kind == "spec":
             rows.sort(key=lambda row: (row["data"].get("category") or "General", row["title"]))
         finance = finance_view(db, pid)[1] if kind in {"finance", "budget", "invoice"} else None
+        starters = layouts(db, kind) if g.user["role"] in MANAGEMENT else {}
+        if kind in {"estimate","schedule"}:
+            rows.sort(key=lambda r: (r["data"].get("start") or "9999", r["data"].get("sequence", 999)))
         budget = budget_totals(db, pid) if kind == "budget" else []
-    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget,
+    return render_template("module.html", project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -429,6 +456,11 @@ def budget_totals(db, pid):
     if baseline:
         for group in baseline["data"]["snapshot"].get("budget_groups", []):
             totals[group["category"]]["original"] += group["cost"]
+    if g.space == "design":
+        for r in entries(db, pid, "proposal"):
+            if r["status"] == "Signed":
+                for group in r["data"]["snapshot"].get("budget_groups", []):
+                    totals[group["category"]]["original"] += group["cost"]
     orders = {}
     matches = defaultdict(int)
     for row in entries(db, pid):
@@ -474,6 +506,19 @@ def store_asset(db, identifier, uploaded, kind):
            "filename=excluded.filename,mime=excluded.mime,content=excluded.content", (identifier, filename, mime, content))
 
 def schedule_checks(db, project, data, identifier=None):
+    if data.get("progress",0) > 99:
+        raise ValueError("Use Mark complete for 100% so predecessors and milestones are checked.")
+    if data.get("start") and data.get("workdays"):
+        remaining = data["workdays"]
+        cursor = date.fromisoformat(data["start"])
+        if remaining > 3650 or cursor.year > 9984:
+            raise ValueError("Check the task date and duration.")
+        while remaining:
+            if cursor.weekday() < 5:
+                remaining -= 1
+            if remaining:
+                cursor += timedelta(days=1)
+        data["finish"] = cursor.isoformat()
     if data.get("finish") and data.get("start") and data["finish"] < data["start"]:
         raise ValueError("Finish must be on or after the start date.")
     records = {r["id"]: r for r in entries(db, project, "schedule")}
@@ -557,6 +602,8 @@ def form_record(pid, kind=None, identifier=None):
                 flash("Saved.", "success")
                 return redirect(url_for("detail", pid=pid, identifier=identifier))
             default = {"fee": 150000, "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
+            if kind == "proposal" and g.space == "build":
+                default.update(type="Opinion of Forecasted Costs", sections="Scope and allowances\nExclusions\nMilestone payments", fee=0)
             if kind == "change":
                 default = {"tax": 1300}
     except ValueError as error:
@@ -574,7 +621,7 @@ def form_record(pid, kind=None, identifier=None):
         if kind == "estimate":
             default.update(pricing=defaults["pricing"], rate=defaults["rate"])
         templates = [template for template in entries(db, kind="template")
-                     if template["data"].get("template_type") in {"Design proposal", "Construction OFC"}] if kind == "proposal" and not row else []
+                     if template["data"].get("template_type") == ("Design proposal" if g.space == "design" else "Construction OFC")] if kind == "proposal" and not row else []
         selected_template = next((template for template in templates if template["id"] == request.args.get("template")), None)
         if selected_template:
             form_data = selected_template["data"]
@@ -586,6 +633,11 @@ def form_record(pid, kind=None, identifier=None):
     if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
         members = []
     form_fields = [] if role == "client" and kind == "change" else fields_for(kind)
+    if kind == "proposal":
+        form_fields = [(key,label,mode,[v for v in choices if (v == "Opinion of Forecasted Costs") == (g.space == "build")] if key == "type" else choices)
+                       for key,label,mode,choices in form_fields if key != "fee" or g.space == "design"]
+    if g.space == "design":
+        form_fields = [f for f in form_fields if f[0] != "milestone"]
     return render_template("form.html", project=project, row=row, kind=kind, fields=form_fields,
                            options=options, members=members, default=default, parent=parent, templates=templates)
 
@@ -649,7 +701,7 @@ def issue_proposal(db, project, row):
                       r["data"].get("type") == data["type"] and r["id"] != row["id"]
                       for r in proposal_rows):
         raise ValueError("Void the earlier draft issue or use Client Requests if the OFC is already acknowledged.")
-    raw_specs = [entry(db, ref, project["id"]) for ref in data.get("spec_ids", [])] if is_ofc else []
+    raw_specs = [entry(db, ref, project["id"]) for ref in data.get("spec_ids", [])]
     specs = []
     for item in raw_specs:
         item_data = item["data"]
@@ -669,7 +721,9 @@ def issue_proposal(db, project, row):
                          "sheet": drawing["data"].get("sheet", "")})
     if data["type"] == "Final Design Sign-off" and not drawings:
         raise ValueError("Choose the published design drawings to send for final sign-off.")
-    groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])] if is_ofc else []
+    groups = [entry(db, ref, project["id"]) for ref in data.get("estimate_ids", [])]
+    if any(record_account(r) != g.space for r in groups + raw_specs):
+        raise ValueError("Choose scope and costs from this workspace.")
     if is_ofc and not groups:
         raise ValueError("Choose at least one estimate group to build the OFC subtotal.")
     subtotal = sum(group["data"]["sell"] for group in groups) if is_ofc else (
@@ -768,6 +822,8 @@ def act_record(db, project, row, action):
             issue_proposal(db, project, row)
         return "Issued"
     if action == "publish":
+        if row["kind"] == "schedule":
+            data["baseline"] = [data.get("start",""), data.get("finish","")]
         if row["kind"] == "plan" and data.get("sheet"):
             for other in entries(db, pid, "plan"):
                 if other["id"] != row["id"] and other["status"] == "Published" and other["data"].get("sheet") == data["sheet"]:
@@ -787,6 +843,8 @@ def act_record(db, project, row, action):
         choices = data.get("options", [])
         if not 0 <= index < len(choices):
             raise ValueError("Choose a published selection option.")
+        data.setdefault("decisions", []).append(dict(option=choices[index]["name"], by=g.user["name"],
+                                                     at=now(), delegated=g.user["role"] in MANAGEMENT))
         data["choice"] = index
         data["chosen_at"] = now()
         data["chosen_by"] = g.user["name"]
@@ -811,6 +869,7 @@ def act_record(db, project, row, action):
         for identifier in data.get("predecessors", []):
             if entry(db, identifier, pid)["status"] != "Complete":
                 raise ValueError("Complete predecessor tasks first.")
+        data["progress"] = 100
         data["completed_at"] = now()
     if action == "quote":
         amount = integer_money(read_text("quote_amount"))
@@ -834,7 +893,7 @@ def record_action(pid, identifier):
                 abort(403)
             if action == "revision":
                 preserved = {key: value for key, value in row["data"].items()
-                             if key not in {"snapshot", "signed", "accepted_at", "choice", "chosen_at", "chosen_by", "on_behalf", "needs_approval", "released_at", "released_by"}}
+                             if key not in {"snapshot", "signed", "decisions", "layout_row", "accepted_at", "choice", "chosen_at", "chosen_by", "on_behalf", "needs_approval", "released_at", "released_by"}}
                 copy = insert(db, pid, row["kind"], row["title"] + " · revision", g.user["id"],
                               audience=row["audience"], partner=row["partner"], body=row["body"], data=preserved)
                 return redirect(url_for("form_record", pid=pid, identifier=copy))
@@ -871,8 +930,19 @@ def invoices(pid):
             project = project_access(db, pid)
             db.lock(pid)
             kind = read_text("kind")
-            result = draft_invoice(db, project, g.user["id"], kind,
-                                   read_text("billing_month" if kind == "Monthly" else "milestone"))
+            if kind == "Design" and g.space == "design":
+                title = read_title()
+                amount = integer_money(read_text("amount"))
+                rate = integer_money(read_text("tax"))
+                if amount <= 0 or not 0 <= rate <= 10000:
+                    raise ValueError("Enter a positive service fee and valid tax percentage.")
+                tax = prorate(amount, rate)
+                line = dict(title=title, amount=amount, tax=tax, total=amount+tax)
+                result = insert(db, pid, "invoice", title, g.user["id"],
+                                data=dict(kind=kind, period=now()[:10], lines=[line], total=amount+tax, adjustments=[]))
+            else:
+                result = draft_invoice(db, project, g.user["id"], kind,
+                                       read_text("billing_month" if kind == "Monthly" else "milestone"))
         return redirect(url_for("detail", pid=pid, identifier=result))
     except ValueError as error:
         flash(str(error), "error")
@@ -890,10 +960,12 @@ def reconcile(pid, identifier):
                 abort(404)
             reference = read_title("reference")
             amount, paid, credit = (integer_money(read_text(key)) for key in ("amount", "payments", "qb_credit"))
+            if paid + credit > max(0, amount):
+                raise ValueError("Payments and credits exceed this invoice. Check the workspace and QuickBooks allocation.")
             if paid < 0 or credit < 0:
                 raise ValueError("Payments and credits must be zero or higher.")
-            if any(other["data"].get("reference") == reference and other["id"] != identifier
-                   for other in entries(db, pid, "invoice")):
+            if any(other["data"].get("reference","").casefold() == reference.casefold() and other["id"] != identifier
+                   for other in entries(db, pid, "invoice", space="all")):
                 raise ValueError("That QuickBooks reference is already used on this project.")
             row["data"].update(reference=reference, posted_total=amount, payments=paid, qb_credit=credit,
                                due=validated_date(read_text("due")), reconciled_at=now(),
@@ -938,10 +1010,10 @@ def company(kind):
                     "SELECT p.* FROM projects p JOIN members m ON m.project=p.id WHERE m.uid=? ORDER BY p.name", (g.user["id"],))
                 for project in projects:
                     pid = project["id"]
-                    financial = finance_view(db, pid)[1] if g.user["role"] in FINANCE else None
-                    selections = [r for r in entries(db, pid, "spec") if r["data"].get("type") == "Selection"]
+                    financial = finance_view(db, pid, "all")[1] if g.user["role"] in FINANCE else None
+                    selections = [r for r in entries(db, pid, "spec", space="all") if r["data"].get("type") == "Selection"]
                     completed = sum(r["status"] in {"Selected", "Released"} for r in selections)
-                    schedule = entries(db, pid, "schedule")
+                    schedule = entries(db, pid, "schedule", space="all")
                     progress = sum(r["status"] == "Complete" for r in schedule)
                     report.append((project, financial, completed, len(selections), progress, len(schedule)))
     except ValueError as error:
@@ -1063,3 +1135,18 @@ def proposal_drawing(pid, identifier, drawing_id):
             abort(404)
     return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=True,
                      download_name=asset["filename"], conditional=True)
+
+@app.post("/p/<pid>/layout/<kind>")
+def apply_starter(pid, kind):
+    require_role(MANAGEMENT)
+    if kind not in FAMILIES or not may_create(g.user["role"], kind):
+        abort(403)
+    try:
+        with database(write=True) as db:
+            project_access(db, pid)
+            db.lock(pid)
+            count = apply_layout(db, pid, g.user["id"], kind, read_text("layout"))
+        flash(f"{count} drafts added. Existing items were preserved.", "success")
+    except ValueError as error:
+        flash(str(error), "error")
+    return redirect(url_for("module", pid=pid, kind=kind))

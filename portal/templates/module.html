@@ -1,33 +1,46 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('project_home',pid=project.id) }}">{{ project.name }}</a> / {{ labels[kind] }}</div><h1>{{ labels[kind] }}</h1></div>{% if may_create %}<a class="btn" href="{{ url_for('form_record',pid=project.id,kind=kind) }}">{{ icon('plus') }} {{ {'spec':'Add item','warranty':'New warranty request','change':'New request','message':'New message','log':'Add entry','photo':'Upload media','file':'Upload file','plan':'Upload drawing','proposal':'New proposal','schedule':'Add task','todo':'Add to-do','estimate':'Add estimate group','bid':'New bid package','po':'New purchase order','bill':'Record bill','inventory':'Add stock item'}.get(kind,'Add record') }}</a>{% endif %}</div>
+{% if starters %}<details class="card rollup"><summary>Start from a template · {{ starters|length }} available</summary>
+<p>Review the items below. Applying a template creates private drafts in {{ g.space|title }}. Reapplying skips existing items.</p>
+{% for key,(name,lines,description) in starters.items() %}<details class="section-details"><summary>{{ name }} · {{ lines|length }} items</summary><p>{{ description }}</p><ol>{% for line in lines %}<li>{{ line }}</li>{% endfor %}</ol>
+<form method="post" action="{{ url_for('apply_starter',pid=project.id,kind=kind) }}">{{ shield() }}<button class="btn secondary" name="layout" value="{{ key }}">Add drafts to {{ g.space|title }}</button></form></details>{% endfor %}</details>{% endif %}
 {% if kind == 'finance' %}<section class="card finance-page">{% include 'finance.html' %}</section>{% endif %}
 {% if kind == 'budget' %}
 <section class="card table-scroll"><h2>Cost commitments and actuals</h2><table><thead><tr><th>Cost code</th><th>Original internal budget</th><th>Approved client adjustments</th><th>Committed</th><th>Open commitments</th><th>Actuals</th><th>Remaining before forecast</th></tr></thead><tbody>
 {% for code, amounts in budget %}<tr><td>{{ code }}</td><td>{{ money(amounts.original) }}</td><td>{{ money(amounts.changes) }}</td><td>{{ money(amounts.committed) }}</td><td>{{ money(amounts.open) }}</td><td>{{ money(amounts.actual) }}</td><td>{{ money(amounts.original - amounts.actual - amounts.open) }}</td></tr>{% else %}<tr><td colspan="7">Cost groups appear when the OFC is acknowledged, or when POs and bills are recorded.</td></tr>{% endfor %}</tbody></table></section>
 {% endif %}
 {% if kind == 'invoice' and may_invoice %}
-<div class="two-col invoice-forms"><section class="card"><h2>Milestone draw</h2><form class="stack" method="post" action="{{ url_for('invoices',pid=project.id) }}">{{ shield() }}<input type="hidden" name="kind" value="Draw"><label>Milestone<select name="milestone">{% for label,percent in milestones %}<option value="{{ loop.index0 }}">{{ loop.index }}. {{ label }}</option>{% endfor %}</select></label><button class="btn secondary">Prepare draw draft</button></form></section>
+<div class="two-col invoice-forms"><section class="card">{% if g.space=='design' %}<h2>Design services</h2><form class="stack" method="post" action="{{ url_for('invoices',pid=project.id) }}">{{ shield() }}<input type="hidden" name="kind" value="Design"><label>Service or expense<input name="title" required placeholder="Site visit"></label><label>Before tax<input name="amount" type="number" step=".01" min=".01" required></label><label>Tax %<input name="tax" type="number" step=".01" value="13" required></label><button class="btn">Prepare design draft</button></form>{% else %}<h2>Milestone draw</h2><form class="stack" method="post" action="{{ url_for('invoices',pid=project.id) }}">{{ shield() }}<input type="hidden" name="kind" value="Draw"><label>Milestone<select name="milestone">{% for label,percent in milestones %}<option value="{{ loop.index0 }}">{{ loop.index }}. {{ label }}</option>{% endfor %}</select></label><button class="btn secondary">Prepare draw draft</button></form>{% endif %}</section>
 <section class="card"><h2>Monthly extras</h2><form class="stack" method="post" action="{{ url_for('invoices',pid=project.id) }}">{{ shield() }}<input type="hidden" name="kind" value="Monthly"><label>Billing month<input type="month" name="billing_month" required></label><button class="btn secondary">Prepare monthly draft</button></form></section></div>
 {% endif %}
 {% if kind not in ['finance','budget'] %}
 {% if rows %}
-{% if kind == 'photo' %}
+{% if kind == 'estimate' %}
+<section class="card table-scroll"><table><thead><tr><th>Group / cost code</th><th>Type</th><th>Qty</th><th>Unit</th><th>Unit cost</th><th>Extended</th><th>Sell before tax</th><th>Share</th></tr></thead>
+{% set sell=rows|sum(attribute='data.sell') %}
+{% for row in rows %}<tbody><tr><td colspan="5"><a href="{{ url_for('detail',pid=project.id,identifier=row.id) }}"><strong>{{ row.title }}</strong> · {{ row.data.category }}</a></td><td>{{ money(row.data.cost) }}</td><td>{{ money(row.data.sell) }}</td><td>{{ (100*row.data.sell/sell)|round(1) if sell else 0 }}%</td></tr>
+{% for l in row.data.lines %}<tr><td>{{ l.code }} {{ l.name }}</td><td>{{ l.cost_type }}</td><td>{{ l.quantity }}</td><td>{{ l.unit }}</td><td>{{ money(l.price) }}</td><td>{{ money(l.total) }}</td><td colspan="2"></td></tr>{% endfor %}</tbody>{% endfor %}
+<tfoot><tr><th colspan="5">Estimate total</th><th>{{ money(rows|sum(attribute='data.cost')) }}</th><th>{{ money(sell) }}</th><th></th></tr></tfoot></table></section>
+{% elif kind == 'photo' %}
 <div class="media-grid">{% for row in rows %}<a class="card" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">{% if row.data.get('media','').startswith('video') %}<video muted preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}" loading="lazy">{% endif %}<strong>{{ row.title }}</strong><span class="status">{{ row.status }}</span></a>{% endfor %}</div>
 {% else %}
 {% set buckets = rows|groupby('data.category', default='General') if kind == 'spec' else [('',rows)] %}
 {% for category,items in buckets %}
-<section class="card collection">{% if category %}<h2>{{ category }}</h2>{% endif %}{% for row in items %}
+<section class="card collection">{% if category %}<details open><summary>{{ category }} · {{ items|length }}</summary>{% endif %}{% for row in items %}
 <a class="list-row linked record-row" href="{{ url_for('detail',pid=project.id,identifier=row.id) }}">
 <div class="record-icon">{{ icon(kind) }}</div><div class="record-heading"><strong>{{ row.title }}</strong>
-{% if row.kind == 'schedule' %}<small>{{ row.data.get('start') or 'Date to be confirmed' }}{% if row.data.get('finish') %} → {{ row.data.finish }}{% endif %}</small>
-{% elif row.kind == 'spec' %}<small>{{ row.data.get('type','') }}{% if row.data.get('room') %} · {{ row.data.room }}{% endif %}{% if row.data.get('due') %} · Due {{ row.data.due }}{% endif %}</small>{% if row.body %}<span class="row-description">{{ row.body|truncate(160) }}</span>{% endif %}
+{% if row.kind == 'schedule' %}<small>{{ 100 if row.status=='Complete' else row.data.get('progress',0) }}% · {{ row.data.get('start') or 'Date to be confirmed' }}{% if row.data.get('finish') %} → {{ row.data.finish }}{% endif %}</small>
+{% elif row.kind == 'spec' %}<small>{{ row.data.get('type','') }}{% if row.data.get('room') %} · {{ row.data.room }}{% endif %}{% if row.data.get('due') %} · Due {{ row.data.due }}{% endif %}</small>{% if row.body %}<span class="row-description">{{ row.body }}</span>{% endif %}
+{% if is_management or g.user.role=='client' %}{% if row.data.client_notes %}<small>Client · {{ row.data.client_notes }}</small>{% endif %}
+{% for option in row.data.options %}<small>{{ '✓ ' if row.data.choice == loop.index0 }}{{ option.name }} · {{ money(option.price) if option.price is not none else 'TBD' }} {{ option.description }}</small>{% endfor %}{% endif %}
+{% if row.data.trade_notes and (is_management or row.partner==g.user.id) %}<small>Trade · {{ row.data.trade_notes }}</small>{% endif %}
 {% elif row.kind == 'plan' %}<small>{{ row.data.get('sheet','') }}{% if row.data.get('revision') %} · Revision {{ row.data.revision }}{% endif %}</small>
 {% else %}<small>{{ row.data.get('type') or row.data.get('category') or row.created[:10] }}</small>{% endif %}</div>
 {% if kind == 'spec' and (is_management or g.user.role == 'client') and row.data.get('allowance') %}<strong class="row-value">{{ money(row.data.allowance) }}</strong>{% endif %}
 {% if kind == 'invoice' %}<strong class="row-value">{{ money(row.data.get('posted_total', row.data.total)) }}</strong>{% endif %}
 <span class="status">{{ row.status }}</span>{{ icon('right') }}</a>
-{% endfor %}</section>
+{% endfor %}{% if category %}</details>{% endif %}</section>
 {% endfor %}
 {% endif %}
 {% else %}<section class="card empty">{{ icon(kind) }}<h2>No {{ labels[kind]|lower }} yet</h2><p>Records available to you will appear here.</p></section>{% endif %}

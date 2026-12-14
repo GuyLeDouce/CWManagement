@@ -2,7 +2,7 @@
 {% block body %}
 <div class="page-head"><div><h1>Projects</h1><p>{{ 'Manage design and construction across your projects.' if may_create_project else 'Open a project to see the latest activity.' }}</p></div>{% if may_create_project %}<a class="btn" href="#new-project">{{ icon('plus') }} New project</a>{% endif %}</div>
 <div class="project-grid">
-{% for project in projects %}<a class="project-card" href="{{ url_for('project_home',pid=project.id) }}"><div class="project-art" aria-hidden="true">{{ icon('home') }}</div><div class="project-card-content"><span class="status">{{ project.phase }}</span><h2>{{ project.name }}</h2><p>{{ project.address }}</p><span class="project-open">Open project {{ icon('right') }}</span></div></a>
+{% for project in projects %}<a class="project-card" href="{{ url_for('project_home',pid=project.id,space='design' if project.phase=='Design' else 'build') }}"><div class="project-art" aria-hidden="true">{{ icon('home') }}</div><div class="project-card-content"><span class="status">{{ project.phase }}</span><h2>{{ project.name }}</h2><p>{{ project.address }}</p><span class="project-open">Open project {{ icon('right') }}</span></div></a>
 {% else %}<div class="empty card">{{ icon('home') }}<h2>No projects yet</h2><p>{{ 'Create a project or convert a lead after the consultation.' if may_create_project else 'Projects appear here once Cedar Winds gives you access.' }}</p></div>{% endfor %}
 </div>
 {% if may_create_project %}
