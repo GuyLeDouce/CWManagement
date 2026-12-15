@@ -60,7 +60,7 @@ function recognizeRooms(image,sheet,feet,recipes,existing){
   if(used.some(([l,t,x,y])=>l<(a+c)/2&&x>(a+c)/2&&t<(b+d)/2&&y>(b+d)/2))continue
   if(sheet.labels.some(([x,y,v])=>/^(UP|DN|DOWN|STAIRS?)$/i.test(v)&&x>a&&x<c&&y>b&&y<d)){
    r.weak=true
-   r.warning='Stair label inside this rectangle. Trace the room manually to exclude the stair opening.'
+   r.warning='Stair label inside this rectangle. Use Cut corner after adding the trace to exclude the stair opening.'
   }
   found.push(r)
  }

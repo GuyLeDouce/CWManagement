@@ -131,6 +131,64 @@ function dot(p,c){
  ctx.beginPath();ctx.arc(...project(p),5,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
  ctx.lineWidth=2;ctx.strokeStyle=c;ctx.stroke()
 }
+const edits={
+ 'Cut corner':'Move inside the room to preview a rectangular cut at the nearest corner. Click to apply. Esc cancels.',
+ 'Add corner':'Click a wall to insert a corner, then drag the new dot into place.',
+ 'Remove corner':'Click a corner to join the two adjacent walls. Esc cancels.'
+}
+function validOutline(pts){
+ const side=([x,y],[u,v],[a,b])=>(u-x)*(b-y)-(v-y)*(a-x)
+ const n=pts.length
+ let area=0
+ for(let i=0;i<n;i++){
+  const a=pts[i],b=pts[(i+1)%n]
+  area+=a[0]*b[1]-a[1]*b[0]
+  if(dist(a,b)<.01)return false
+  for(let j=i+2;j<n;j++){
+   if(!i&&j===n-1)continue
+   const c=pts[j],d=pts[(j+1)%n]
+   if(side(a,b,c)*side(a,b,d)<=0&&side(c,d,a)*side(c,d,b)<=0&&
+    [0,1].every(k=>Math.max(Math.min(a[k],b[k]),Math.min(c[k],d[k]))<=Math.min(Math.max(a[k],b[k]),Math.max(c[k],d[k]))))return false
+  }
+ }
+ return Math.abs(area)>.01
+}
+function editPreview(s,p){
+ if(!s||!p||line(s.kind)||totals[s.id]?.published)return
+ const pts=s.points.slice(),n=pts.length
+ let index=-1,point,best=Infinity
+ if(tool==='Remove corner'){
+  point=nearest(p,pts)
+  if(!point||n<=3)return
+  pts.splice(pts.indexOf(point),1)
+ }else if(tool==='Add corner'){
+  for(let i=0;i<n;i++){
+   const a=pts[i],b=pts[(i+1)%n]
+   const t=((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/dist(a,b)**2
+   const q=a.map((v,k)=>v+t*(b[k]-v))
+   if(t>0&&t<1&&dist(p,q)<best&&dist(p,q)*z<=13){best=dist(p,q);index=i;point=q}
+  }
+  if(index<0)return
+  pts.splice(index+1,0,point)
+ }else{
+  // Project the new inside corner onto both perpendicular wall segments.
+  let cut
+  for(let i=0;i<n;i++){
+   const a=pts[(i+n-1)%n],b=pts[i],c=pts[(i+1)%n]
+   const u=a.map((x,k)=>x-b[k]),v=c.map((x,k)=>x-b[k])
+   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]
+   if(Math.abs(dot(u,v))>.025*dist(a,b)*dist(b,c))continue
+   const w=p.map((x,k)=>x-b[k]),t=dot(w,u)/dot(u,u),r=dot(w,v)/dot(v,v)
+   if(t<=0||t>=1||r<=0||r>=1||dist(b,p)>=best)continue
+   cut=[b.map((x,k)=>x+t*u[k]),p,b.map((x,k)=>x+r*v[k])]
+   best=dist(b,p);index=i
+  }
+  if(!cut)return
+  pts.splice(index,1,...cut);point=p
+  if(metrics({...s,points:pts}).area>=metrics(s).area)return
+ }
+ if(pts.length<=100&&validOutline(pts))return {pts,point}
+}
 function draw(){
  const ratio=window.devicePixelRatio||1
  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,cv.width,cv.height)
@@ -159,7 +217,14 @@ function draw(){
   points.forEach(p=>dot(p,'#00828a'))
   if(hover&&factor())badge(hover,(dist(points.at(-1),hover)*factor()).toFixed(2)+' ft','#102e46')
  }
- if(hover&&tool!=='Select'&&tool!=='Pan')dot(hover,'#d96b29')
+ if(edits[tool]){
+  const preview=editPreview(current(),hover)
+  if(preview){
+   path(preview.pts,true);ctx.strokeStyle='#bd4816';ctx.lineWidth=3;ctx.setLineDash([6,3]);ctx.stroke();ctx.setLineDash([])
+   dot(preview.point,'#bd4816')
+   badge([preview.point[0],preview.point[1]-24/z],metrics({...current(),points:preview.pts}).label,'#123347')
+  }
+ }else if(hover&&tool!=='Select'&&tool!=='Pan')dot(hover,'#d96b29')
 }
 function fit(){
  z=Math.min((cv.clientWidth-24)/sheet.width,(cv.clientHeight-24)/sheet.height)
@@ -217,7 +282,7 @@ function changed(refresh=true){
 }
 function restore(from,to){
  if(!from.length)return
- to.push(geom);geom=from.pop();sel='';marker=-1;points=[];$('floorHeight').value=geom.height;changed()
+ to.push(geom);geom=from.pop();if(!current())sel='';marker=-1;points=[];mode('Select');$('floorHeight').value=geom.height;changed()
 }
 $('undo').onclick=()=>{if(points.length){points.pop();draw()}else restore(history,future)}
 $('redo').onclick=()=>restore(future,history)
@@ -332,6 +397,7 @@ async function scanRooms(at){
 }
 function mode(t){
  if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
+ if(edits[t]&&(!current()||totals[sel]?.published))return tell('Choose an unpublished room first.',true)
  if(t==='Width'&&!current()?.marks[marker])return tell('Choose a placed opening or feature before tracing its width.',true)
 
  if((types[t]||t==='Width')&&totals[sel]?.published)return tell('Published room is locked.',true)
@@ -339,9 +405,9 @@ function mode(t){
  if(points.length&&t!==tool&&!confirm('Discard the unfinished trace?'))return
  if(t!=='Room'&&t!=='Detect'&&placing){placing='';shelf()}
  points=[];tool=t;hover=null
- document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t))
+ document.querySelectorAll('[data-tool],[data-edit]').forEach(b=>b.classList.toggle('on',(b.dataset.tool||b.dataset.edit)===t))
  const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a room near its name to review the suggested outline.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
- tell(hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
+ tell(edits[t]||hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
  cv.style.cursor=t==='Pan'?'grab':t==='Select'?'default':'crosshair';draw()
 }
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>mode(b.dataset.tool))
@@ -375,6 +441,13 @@ cv.onpointerdown=e=>{
  const p=coord(e)
  if(p[0]<0||p[1]<0||p[0]>sheet.width||p[1]>sheet.height)return
  const s=current()
+ if(edits[tool]){
+  const preview=editPreview(s,tool==='Cut corner'?snapped(e):p)
+  if(!preview)return tell(tool==='Remove corner'&&s?.points.length===3?'A room needs at least three corners.':edits[tool],true)
+  remember();s.points=preview.pts;mode('Select');changed()
+  tell('Outline updated. Drag any corner to adjust it, or use Undo.')
+  return
+ }
  if(tool==='Select'){
   const candidates=[...geom.shapes].reverse()
   for(const o of candidates){
@@ -434,12 +507,17 @@ cv.onpointermove=e=>{
  else if(drag){
   if(!drag.moved){remember();drag.moved=true}
   const p=snapped(e,drag.target);drag.target.splice(0,2,...p)
- }else hover=snapped(e)
+ }else hover=edits[tool]&&tool!=='Cut corner'?coord(e):snapped(e)
  draw()
 }
 cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=()=>{
  if(drag?.pan)cv.style.cursor=drag.cursor
- if(drag?.moved)changed()
+ if(drag?.moved){
+  const s=current()
+  if(s&&!line(s.kind)&&s.points.includes(drag.target)&&!validOutline(s.points)){
+   geom=history.pop();panel();draw();tell('That move crosses or collapses a wall. The previous outline was restored.',true)
+  }else changed()
+ }
  drag=null
 }
 function panel(){
@@ -460,6 +538,7 @@ function panel(){
   if(['Door','Closet'].includes(m.kind))html+=field('frame','Framing',framing)
   if(m.kind==='Door'||m.kind==='Window')html+=field('link',m.kind==='Door'?'Shared opening ID':'Window ID','text')
  }else{
+  if(!line(s.kind)&&!totals[sel]?.published)html+='<div><strong>Edit outline · '+s.points.length+' corners</strong><p>Drag a dot to move it. Cut a corner for an L-shaped room.</p>'+Object.keys(edits).map(k=>'<button data-edit="'+k+'">'+k+'</button>').join(' ')+'</div>'
   html+=field('name','Name','text')+field('kind','Template',custom(s.kind)?cfg.extra.filter(t=>line(t)===line(s.kind)):cfg.recipes)+field('height','Height override · ft')
   if(custom(s.kind)){
    html+=field('unit','Estimate quantity',line(s.kind)?['LF','SF','EA']:['SF','LF','EA'])+field('trade','Trade','text')+field('selection','Client selection','check')
@@ -497,6 +576,7 @@ function panel(){
 }
 $('studio').addEventListener('click',e=>{
  const d=e.target.dataset
+ if(d.edit){mode(tool===d.edit?'Select':d.edit);cv.focus({preventScroll:true});return}
  if(d.select){choose(d.select);mode('Select')}
  if(d.marker!==undefined)choose(sel,+d.marker)
 })

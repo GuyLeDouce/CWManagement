@@ -28,3 +28,24 @@ test('locates wall faces around a displaced label despite a central island',()=>
  const result=api.fitTag({x:280,y:180,label:'Kitchen',kind:'Kitchen',d:{w:16,h:12}},px,w,h,1/25)
  assert.deepEqual([...result.box],[50,50,450,350])
 })
+
+test('cut an L, split an edge, remove a vertex and reject crossing walls',()=>{
+ const src=fs.readFileSync(__dirname+'/../portal/static/takeoff.js','utf8')
+ const context={line:()=>false,totals:{},tool:'Cut corner',z:1,factor:()=>1,
+  dist:(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])}
+ vm.runInNewContext(src.slice(src.indexOf('function metrics('),src.indexOf('const coord='))+
+  src.slice(src.indexOf('function nearest('),src.indexOf('function snapped('))+
+  src.slice(src.indexOf('function validOutline('),src.indexOf('function draw(')),context)
+ const s={points:[[0,0],[120,0],[120,100],[0,100]]}
+ s.points=context.editPreview(s,[90,40]).pts
+ assert.equal(s.points.length,6)
+ assert.equal(context.metrics(s).area,10800)
+ assert.equal(context.metrics(s).length,440)
+ context.tool='Add corner'
+ s.points=context.editPreview(s,[50,0]).pts
+ assert.equal(s.points.length,7)
+ context.tool='Remove corner'
+ s.points=context.editPreview(s,[50,0]).pts
+ assert.equal(s.points.length,6)
+ assert.equal(context.validOutline([[0,0],[100,100],[0,100],[80,0]]),false)
+})
