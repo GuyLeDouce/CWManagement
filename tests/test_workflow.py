@@ -105,6 +105,60 @@ class PortalWorkflow(unittest.TestCase):
             self.post(owner,draft+"/notify")
             self.assertEqual(mail.return_value.__enter__.return_value.send_message.call_count,1)
 
+    def test_guided_bedroom(self):
+        import re,json,html
+        c=self.login('owner@example.test','owner-test-password')
+        base=self.post(c,'/projects',dict(name='Guided',address='Lake',closeout='10000')).location
+        pid=base.split('/')[-1]
+        path=base+'/builder'
+        def get():
+            return json.loads(html.unescape(re.search('data-state="(.*?)"',c.get(path).text)[1]))
+        state=get()
+        payload=dict(action='new',config={},answers={'Room':[dict(name='Guest',floor='Main floor',length='12',width='12',height='9')],
+            'Doors':[dict(door='Single swing',frame='2×4')],'Closets':[dict(type='None')],'Electrical':[dict(pots=True)]},overrides={})
+        def post(expected=200):
+            return self.post(c,path,dict(change=json.dumps(payload),version=state['version']),expected).json
+        created=post()
+        post(409)
+        rid=payload['rid']=created['rid']
+        lines=created['results'][rid]['lines']
+        self.assertEqual(next(l['qty'] for l in lines if l['name']=='4 in white slim LED'),6)
+        self.assertEqual(next(l['price'] for l in lines if l['name']=='Ceiling fixture'),25000)
+        with database() as db:
+            self.assertFalse(entries(db,pid,'estimate'))
+        state=get()
+        payload.update(action='ready')
+        state=post()
+        self.assertIn(rid,state['ready'])
+        payload.update(action='publish',confirm='Publish')
+        state=post()
+        post(400)
+        with database() as db:
+            self.assertEqual(len(entries(db,pid,'estimate')),len(lines))
+            self.assertEqual(len(entries(db,pid,'spec')),len(lines)+1)
+            tasks=[r for r in entries(db,pid,"schedule") if r["status"]=="Draft"]
+            self.assertGreater(len(tasks),1)
+            self.assertEqual(sum(bool(t["data"]["predecessors"]) for t in tasks),len(tasks)-1)
+        for subpath in ('/rooms','/t/estimate','/t/spec','/builder','/t/schedule'):
+            self.assertEqual(c.get(base+subpath).status_code,200)
+
+    def test_guide_rates(self):
+        from portal import guide
+        data={'Room':[dict(name='Lake',floor='Upper floor',area='100',perimeter='40',style='Vaulted',height='14',surface='100')],
+              'Closets':[dict(type='Reach-in',cw='6',frame='2×4')],
+              'Windows':[dict(type='Fixed',w='36',h='48')],
+              'Ceiling':[dict(type='Tongue and groove',strap='100')],
+              'Feature walls':[dict(type='Stone veneer',length='10',height='10',corners='10')]}
+        out=guide.evaluate(dict(answers=data),{},dict(pricing='Margin',rate=2000),{},lambda *args:True)
+        self.assertFalse(out['errors'])
+        lines={x['name']:x for x in out['lines']}
+        self.assertEqual(lines['Window installation']['qty'],3.4375)
+        self.assertEqual(lines['Stone veneer']['qty'],101.75)
+        self.assertEqual(lines['Closet installation']['qty'],2.2)
+        self.assertEqual(lines['Ceiling strapping']['qty'],8.1375)
+        self.assertEqual(lines['Pine ceiling installation']['qty'],26.35)
+        self.assertEqual(lines['Window shims and fasteners']['price'],1500)
+
     def test_room_takeoff(self):
         from werkzeug.datastructures import MultiDict
         from portal import rooms

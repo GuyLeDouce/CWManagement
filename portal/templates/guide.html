@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='guide.css') }}">
+<div id="guide" data-csrf="{{ csrf }}" data-state="{{ payload|tojson|forceescape }}">
+<div class="breadcrumb">{{ project.name }} / Build</div>
+<div class="page-head"><h1>Project builder</h1><span role="status" id="saved">Internal workspace</span></div>
+<div id="stage"></div>
+</div>
+<script defer src="{{ url_for('static',filename='guide.js') }}"></script>
+{% endblock %}

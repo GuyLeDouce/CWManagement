@@ -29,6 +29,7 @@
 <div class="project-label"><strong>{{ project.name }}</strong><span>{{ project.phase }}</span></div>
 <nav aria-label="Project sections">
 <a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id) }}">{{ icon('home') }}Overview</a>
+{% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item {{ "selected" if kind=="builder" }}" href="{{ url_for("build_guide",pid=project.id) }}">{{ icon("estimate") }}Project builder</a>{% endif %}
 {% if g.space=='build' and g.user.role not in ['trade','vendor'] %}<a class="nav-item {{ 'selected' if kind=='rooms' }}" href="{{ url_for('room_home',pid=project.id) }}">{{ icon('home') }}Rooms &amp; spaces</a>{% endif %}
 {% if g.space=='build' and 'estimate' in role_tabs(g.user.role) %}<a class="nav-item {{ 'selected' if request.endpoint=='ofc_workspace' }}" href="{{ url_for('ofc_workspace',pid=project.id) }}">{{ icon('proposal') }}OFC readiness</a>{% endif %}
 {% for group,items in nav.items() if items|select('in',role_tabs(g.user.role))|list %}

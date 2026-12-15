@@ -822,6 +822,9 @@ def issue_proposal(db, project, row, preview=False):
     if not preview and any(line.get("quantity") == "" for r in groups+raw_specs for line in r["data"].get("lines",[])):
         raise ValueError("Complete the template quantities before issuing. Use 0 for unused lines.")
     if is_ofc and not preview:
+        if any(r['data'].get('layout_row','').startswith('source-guide-') and
+               any(l.get('price') is None and Decimal(l.get('quantity') or 0) for l in r['data'].get('lines',[])) for r in groups):
+            raise ValueError('Fill unpriced bedroom lines before issuing the OFC.')
         room_state=rooms.get(db,project["id"])
         active_rooms=room_state["rooms"]
         for r in groups+raw_specs:
@@ -2292,3 +2295,88 @@ def reset_test(pid):
             flash("Test project reset. Default milestones restored.","success")
             return redirect(url_for("project_home",pid=pid))
         return render_template("reset_test.html",project=project,data=data)
+
+from . import guide
+
+@app.route('/p/<pid>/builder',methods=['GET','POST'])
+def build_guide(pid):
+    require_role(FINANCE)
+    if g.space!='build': abort(404)
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing: db.lock(pid)
+        state=rooms.get(db,pid)
+        b=state.setdefault('builder',dict(drafts={},config={}))
+        if writing and URL and '"action":"template"' in request.form.get('change',''):
+            db.run('SELECT pg_advisory_xact_lock(8325617)')
+        templates=source(db,'guide_templates') or {}
+        catalog=source(db,'catalog')
+        defaults=project_defaults(db,pid)
+        defaults['tax']=(source(db,'sheet.'+pid+'.build') or {}).get('tax',1300)
+        defaults['parts']=rooms.library(db)['parts']
+        drafts=b['drafts']
+        def revision():
+            return records.version([b,templates,defaults,catalog])
+        if not writing:
+            results=guide.previews(b,defaults,catalog)
+            current=revision()
+            for key,value in results.items():
+                if drafts[key].get('ready')!=guide.stamp(drafts[key],value): drafts[key].pop('ready',None)
+            return render_template('guide.html',project=project,kind='builder',payload=dict(builder=b,templates=templates,
+                version=current,steps=guide.STEPS,results=results,catalog=guide.catalog(catalog)))
+        if request.form.get('version')!=revision():
+            return jsonify(error='Another edit or pricing change occurred. Reload before continuing.'),409
+        try:
+            raw=request.form['change']
+            if len(raw)>180000:raise ValueError('Split this room into smaller sections.')
+            data=json.loads(raw)
+            action=data['action']
+            rid=data.get('rid','')
+            if action=='new':
+                rid=uid()
+                drafts[rid]=dict(order=max([d['order'] for d in drafts.values()]+[0])+1,answers={},overrides={})
+            if action in ('new','save','ready','template'):
+                d=drafts[rid]
+                if d.get('published'):abort(409)
+                answers=data['answers']
+                if not isinstance(answers,dict):abort(400)
+                for k,rows in answers.items():
+                    if k not in guide.STEPS or not isinstance(rows,list) or not 1<=len(rows)<=60:abort(400)
+                    for obj in rows:
+                        if not isinstance(obj,dict) or any(type(v) not in (str,bool) or len(str(v))>360 for v in obj.values()):abort(400)
+                if answers['Room'][0].get('floor') not in rooms.FLOORS:abort(400)
+                step=int(data.get('step',0))
+                if not 0<=step<=len(guide.STEPS) or not isinstance(data['overrides'],dict):abort(400)
+                d.update(answers=answers,overrides=data['overrides'],step=step)
+                b['config']=data['config']
+                if action=='template':
+                    title=data['title'].strip()[:80]
+                    if not title:raise ValueError('Enter a template name.')
+                    templates[title]={k:v for k,v in answers.items() if k in data['keys']}
+                    if 'Room' in templates[title]:
+                        templates[title]['Room']=[{**answers['Room'][0],'name':''}]
+            elif action=='remove':
+                if drafts[rid].get('published'):abort(409)
+                del drafts[rid]
+            elif action!='publish':abort(400)
+            if action=='template' and data.get('pricing'):
+                templates[title]['_links']=b['config'].get('links',{})
+                templates[title]['_rates']=b['config'].get('rates',{})
+            results=guide.previews(b,defaults,catalog)
+            if action=='ready':
+                if results[rid]['errors']:raise ValueError('Resolve the required fields first.')
+                d['ready']=guide.stamp(d,results[rid])
+            if action=='publish':
+                if not results or data.get('confirm')!='Publish':abort(400)
+                guide.publish(db,pid,g.user['id'],state,b,results)
+                results={}
+            for key,result in results.items():
+                draft=drafts[key]
+                if draft.get('ready')!=guide.stamp(draft,result):draft.pop('ready',None)
+            if action=='template': records.save(db,'guide_templates',templates)
+            rooms.store(db,pid,state)
+            return jsonify(version=revision(),rid=rid,results=results,ready=[k for k,v in drafts.items() if v.get('ready')])
+        except (ValueError,TypeError,AttributeError,KeyError,IndexError,ArithmeticError) as exc:
+            # Abort the transaction even when publication has already begun.
+            abort(422,str(exc) if isinstance(exc,ValueError) else 'Check the entered measurements and rates.')

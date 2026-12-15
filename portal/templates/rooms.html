@@ -3,7 +3,7 @@
 {% block body %}
 <div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('room_home',pid=project.id) }}">{{ project.name }} / Rooms & spaces</a>{% if room %} / {{ room.floor }}{% endif %}</div>
 <h1>{{ room.name if room else 'Rooms & spaces' }}</h1></div>
-{% if manage %}<div class="buttons"><a class="btn secondary" href="{{ url_for('room_library') }}">Room library</a>
+{% if manage %}<div class="buttons"><a class="btn secondary" href="{{ url_for('room_library') }}">Room library</a><a class="btn" href="{{ url_for('build_guide',pid=project.id) }}">Bedroom builder</a>
 {% if cards %}<form method="post">{{ action('preview') }}<button class="btn">Review {{ 'room' if room else 'project' }} takeoff</button></form>{% endif %}</div>{% endif %}</div>
 {% if not room %}
 {% if manage %}

@@ -1,0 +1,22 @@
+#guide .work{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,29%);align-items:start;gap:18px}
+#guide .rail{position:sticky;top:12px;background:var(--navy);color:white;padding:21px;border-radius:14px}
+#guide .rail h2{color:white;font-size:27px}
+#guide .rail summary{color:#a2ebe8}
+#guide .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:14px;margin:15px 0}
+#guide .pairline{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+#guide .steps{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 20px}
+#guide .steps button{border:1px solid var(--border);background:white;color:var(--navy);border-radius:7px;font:inherit;font-size:13px;padding:7px 10px;cursor:pointer}
+#guide .steps .on{background:var(--deep);color:white}
+#guide summary{cursor:pointer;font-weight:650;color:var(--deep);padding:9px 0}
+#guide .unit{border-top:1px solid var(--border);padding:9px 0}
+#guide .warn{color:#884609;background:#fff4db;border-radius:7px;padding:9px 12px;margin:8px 0}
+#guide .rail small{color:#bcd9df}
+#guide input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+#guide progress{width:100%;height:7px;accent-color:var(--teal)}
+#guide .rail strong{color:white}
+#guide .strike{text-decoration:line-through}
+#guide .card{margin-bottom:14px;min-width:0}
+#guide .stack{min-width:0}
+#guide .fields label{min-width:0}
+#guide #saved{color:var(--deep);font-weight:600}
+@media(max-width:950px){#guide .work{grid-template-columns:1fr}#guide .rail{position:static;order:-1}#guide .rail h2{display:inline;font-size:22px}}
