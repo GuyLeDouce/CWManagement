@@ -234,8 +234,10 @@ window.addEventListener('beforeunload',e=>{if(dirty||points.length){e.preventDef
 function choose(id,i=-1){sel=id;marker=i;panel();draw()}
 const types={Door:['Single swing','Double swing','Pocket','Sliding barn','French','Custom'],Window:['Fixed','Casement','Awning','Single hung','Double hung','Single slider','Double slider','Tilt and turn','Specialty','Combination','Custom'],Closet:['Reach-in','Double reach-in','Walk-in','Wardrobe','Custom'],'Feature wall':['Accent paint','Wallpaper','Horizontal shiplap','Vertical shiplap','Tongue and groove','Board and batten','Decorative mouldings','Wood slat panels','Reclaimed wood','Stone veneer','Brick veneer','Custom']}
 const review=$('reviewScan')
+let scanCache
 $('dismissScan').onclick=()=>review.close()
-$('scan').onclick=async()=>{
+$('scan').onclick=()=>scanRooms()
+async function scanRooms(at){
  if(!factor())return tell('Set the scale using a known dimension first.',true)
  if(points.length)return tell('Finish or cancel your trace first.',true)
  const list=$('scanList'),apply=$('applyScan')
@@ -245,11 +247,23 @@ $('scan').onclick=async()=>{
  try{
   await img.decode()
   await new Promise(r=>setTimeout(r,50))
-  matches=recognizeRooms(img,sheet,factor(),cfg.recipes,geom.shapes)
+  const version=JSON.stringify([factor(),geom.shapes.map(s=>[s.kind,s.points])])
+  if(scanCache?.version!==version)scanCache={version,matches:recognizeRooms(img,sheet,factor(),cfg.recipes,geom.shapes)}
+  matches=scanCache.matches
+  if(!review.open)return
+  if(at){
+   const [x,y]=at
+   matches=matches.filter(({box:[a,b,c,d]})=>x>=a&&x<=c&&y>=b&&y<=d).slice(0,1)
+   if(!matches.length){
+    review.close()
+    tell('No new room found here. Click a room label, use Scan rooms, or trace with Room.',true)
+    return
+   }
+  }
  }catch(e){list.textContent='Could not scan this drawing. Use Room to trace manually.';return}
  list.replaceChildren()
  if(!matches.length){list.textContent='No additional rectangular spaces found. Trace irregular or open rooms with Room.';return}
- const cards=matches.map(({box,kind,label,openings})=>{
+ const cards=matches.map(({box,kind,label,openings,printed,weak,warning})=>{
   const [a,b,c,d]=box,W=c-a,H=d-b,f=factor()
   const card=document.createElement('div')
   card.className='scanRoom'
@@ -257,7 +271,15 @@ $('scan').onclick=async()=>{
   list.append(card)
   const [select,...marks]=card.querySelectorAll('select')
   if(!sheet.compare)for(const [k,r] of available())select.add(new Option('Existing · '+r.name,'@'+k))
-  select.value=kind||''
+  select.value=weak?'':kind||''
+  const exact=available().filter(([,r])=>r.name.toLowerCase().replace(/#/g,'')===label.toLowerCase())
+  if(!sheet.compare&&exact.length===1&&!weak)select.value='@'+exact[0][0]
+  if(at&&placing&&!weak)select.value='@'+placing
+  if(printed||weak){
+   const note=document.createElement('small')
+   note.textContent=(printed?'Printed dimensions · '+printed+' · ':'')+(warning|| (weak?'Check open edges and offsets. Choose a template to include.':'Check against the plan before adding.'))
+   select.before(document.createElement('br'),note)
+  }
   const pen=card.querySelector('canvas').getContext('2d'),k=Math.min(470/W,260/H)
   pen.translate(270,165);pen.scale(k,k);pen.translate(-(a+c)/2,-(b+d)/2)
   pen.drawImage(img,0,0)
@@ -267,7 +289,7 @@ $('scan').onclick=async()=>{
    pen.fillStyle='#a44412';pen.beginPath();pen.arc(x,y,16/k,0,2*Math.PI);pen.fill()
    pen.fillStyle='white';pen.font='bold '+18/k+'px sans-serif';pen.textAlign='center';pen.fillText(i+1,x,y+6/k)
   })
-  return {select,marks,openings,points:[[a,b],[c,b],[c,d],[a,d]]}
+  return {select,marks,openings,label,printed,points:[[a,b],[c,b],[c,d],[a,d]]}
  })
  const selected=()=>cards.filter(r=>r.select.value)
  list.onchange=()=>{
@@ -292,6 +314,10 @@ $('scan').onclick=async()=>{
     marks.push(mark);taken.push(mark)
    }
    const obj={id:unique(),kind,name:kind+' #'+i,points:row.points,marks,inputs:{},unit:'SF'}
+   if(row.printed&&row.label){
+    const name=row.label.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase()).replace(/^Bedroom (\d+)$/,'Bedroom #$1')
+    if(![...geom.shapes,...added].some(o=>o.name.toLowerCase()===name.toLowerCase()))obj.name=name
+   }
    if(kind.startsWith('@')){
     if(added.some(o=>o.place===kind.slice(1))){$('scanCount').textContent='Select each existing room once.';return}
     place(obj,kind.slice(1))
@@ -307,14 +333,14 @@ $('scan').onclick=async()=>{
 function mode(t){
  if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
  if(t==='Width'&&!current()?.marks[marker])return tell('Choose a placed opening or feature before tracing its width.',true)
- if(t==='Detect'&&!sheet.boxes?.length)return tell('No closed PDF rectangles found. Use Room to trace corners manually.',true)
+
  if((types[t]||t==='Width')&&totals[sel]?.published)return tell('Published room is locked.',true)
  if(types[t]&&(!current()||custom(current().kind)))return tell('Select the room that owns this component first.',true)
  if(points.length&&t!==tool&&!confirm('Discard the unfinished trace?'))return
  if(t!=='Room'&&t!=='Detect'&&placing){placing='';shelf()}
  points=[];tool=t;hover=null
  document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t))
- const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a closed vector rectangle. Check the outline before accepting it.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
+ const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a room near its name to review the suggested outline.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
  tell(hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
  cv.style.cursor=t==='Pan'?'grab':t==='Select'?'default':'crosshair';draw()
 }
@@ -369,15 +395,7 @@ cv.onpointerdown=e=>{
   const [w,h]=({Door:[32,80],Window:[36,48],Closet:[72,24],'Feature wall':[120,Number(s.height||geom.height)*12]})[tool]
   remember();s.marks.push({kind:tool,type:types[tool][0],at:snapped(e),w,h,frame:s.frame||''});marker=s.marks.length-1;mode('Select');changed();return
  }
- if(tool==='Detect'){
-  const area=v=>(v[2]-v[0])*(v[3]-v[1])
-  const box=sheet.boxes.filter(([a,b,c,d])=>a<=p[0]&&b<=p[1]&&c>=p[0]&&d>=p[1]).sort((a,b)=>area(a)-area(b))[0]
-  if(!box)return tell('No rectangle here. Trace the room corners instead.',true)
-  const [x,y,X,Y]=box
-  points=[[x,y],[X,y],[X,Y],[x,Y]];hover=null;tool='Room';draw()
-  tell('Check the suggested rectangle. Choose Finish to accept or Cancel to discard.')
-  return
- }
+ if(tool==='Detect'){scanRooms(p);return}
  const q=snapped(e)
  if(points.length>=3&&dist(q,points[0])*z<10){finish();return}
  if(nearest(q,points))return

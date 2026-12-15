@@ -30,18 +30,21 @@ def render(raw,page):
                     if text is not None:
                         run=[]
                         def flush():
-                            if 1<len(run)<=80 and len(labels)<1500:
-                                labels.append([round(sum(r[1] for r in run)/len(run)), round(sum(r[2] for r in run)/len(run)), ''.join(r[0] for r in run).strip()])
+                            if 0<len(run)<=80 and len(labels)<1500:
+                                labels.append([round((run[0][1]+run[-1][1])/2), round(sum(r[2] for r in run)/len(run)), ''.join(r[0] for r in run).strip()])
                             run.clear()
                         for i in range(min(text.count_chars(),30000)):
                             ch=chr(pdf.raw.FPDFText_GetUnicode(text,i))
                             if not ch.isprintable():
                                 flush()
                                 continue
+                            if ch.isspace():
+                                if run:run.append((' ',*run[-1][1:]))
+                                continue
                             x,y,X,Y=text.get_charbox(i)
                             cx,cy=((x+X)/2-left)*scale,(h-(y+Y)/2+bottom)*scale
                             size=max(4,(Y-y)*scale)
-                            if run and (abs(cy-run[-1][2])>max(size,run[-1][3])*.85 or abs(cx-run[-1][1])>max(size,run[-1][3])*3):flush()
+                            if run and (abs(cy-run[-1][2])>max(size,run[-1][3])*.85 or abs(cx-run[-1][1])>max(size,run[-1][3])*3.5):flush()
                             run.append((ch,cx,cy,size))
                         flush()
                 except Exception:

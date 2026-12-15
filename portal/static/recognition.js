@@ -7,6 +7,7 @@ function recognizeRooms(image,sheet,feet,recipes,existing){
  ctx.drawImage(image,0,0)
  const pixels=ctx.getImageData(0,0,w,h).data,ink=new Uint8Array(n),mask=new Uint8Array(n)
  for(let i=0;i<n;i++)ink[i]=pixels[i*4+1]<172
+ const tags=planTags(sheet.labels||[],recipes)
  const gaps=[],minRun=Math.max(6,Math.round(.85/feet))
  // Join aligned wall strokes over plausible openings. Ignore short text strokes.
  function sweep(vertical){
@@ -53,6 +54,35 @@ function recognizeRooms(image,sheet,feet,recipes,existing){
  const bounds=pts=>[0,1,0,1].map((axis,i)=>(i<2?Math.min:Math.max)(...pts.map(p=>p[axis])))
  const used=existing.filter(s=>recipes.includes(s.kind)).map(s=>bounds(s.points))
  const found=[]
+ const annotated=tags.map(t=>fitTag(t,pixels,w,h,feet)).filter(Boolean)
+ for(const r of annotated){
+  const [a,b,c,d]=r.box
+  if(used.some(([l,t,x,y])=>l<(a+c)/2&&x>(a+c)/2&&t<(b+d)/2&&y>(b+d)/2))continue
+  if(sheet.labels.some(([x,y,v])=>/^(UP|DN|DOWN|STAIRS?)$/i.test(v)&&x>a&&x<c&&y>b&&y<d)){
+   r.weak=true
+   r.warning='Stair label inside this rectangle. Trace the room manually to exclude the stair opening.'
+  }
+  found.push(r)
+ }
+ for(const r of found){
+  const [a,b,c,d]=r.box
+  for(const g of gaps){
+   const [x,y]=g.at
+   const near=g.vertical?y>b&&y<d&&Math.min(Math.abs(x-a),Math.abs(x-c))*feet<.22:
+     x>a&&x<c&&Math.min(Math.abs(y-b),Math.abs(y-d))*feet<.22
+   if(near&&r.openings.length<12&&!r.openings.some(o=>Math.hypot(x-o.at[0],y-o.at[1])*feet<1))r.openings.push(g)
+  }
+ }
+ if(annotated.length>=2){
+  for(const box of boxes){
+   const [a,b,c,d]=box
+   const tag=sheet.labels.find(([x,y,v])=>x>a&&x<c&&y>b&&y<d&&/^(covered )?deck$/i.test(v))
+   if(!tag||Math.min(c-a,d-b)*feet<4||[...used,...found.map(f=>f.box)].some(([l,t,r,z])=>tag[0]>=l&&tag[0]<=r&&tag[1]>=t&&tag[1]<=z))continue
+   found.push({label:tag[2],box,kind:recipes.find(k=>k==='Deck'),weak:true,openings:[]})
+  }
+  return found
+ }
+ used.push(...found.map(r=>r.box))
  const area=([a,b,c,d])=>(c-a)*(d-b)
  const norm=t=>t.toLowerCase().replace(/[^a-z0-9]/g,'')
  const aliases={bed:'Bedroom',office:'Home office',masterbedroom:'Primary bedroom',greatrm:'Great room',dining:'Dining room',laundry:'Laundry room',recroom:'Recreation room'}
@@ -93,4 +123,116 @@ function recognizeRooms(image,sheet,feet,recipes,existing){
   if(found.length>=100)break
  }
  return found.sort((a,b)=>Number(!!b.kind)-Number(!!a.kind)||area(b.box)-area(a.box))
+}
+
+// Match architectural room tags to nearby dimension strings. Work in sheet
+// coordinates so calibration, zoom and device pixel ratio remain independent.
+function planTags(labels,recipes){
+ const dims=[],tags=[]
+ const norm=t=>t.toLowerCase().replace(/[^a-z0-9]/g,'')
+ const aliases={mechanical:'Mechanical room',entry:'Main entry',recroom:'Recreation room',dining:'Dining room',office:'Home office',laundry:'Laundry room',covereddeck:'Deck'}
+ const measure=s=>{
+  const m=s.trim().match(/^(\d{1,2})(?:'?\s*-\s*(\d{1,2})(?:\s+(\d+)\/(\d+))?"?)?$/)
+  if(!m||Number(m[2])>=12)return 0
+  return +m[1]+(+(m[2]||0)+(m[3]?m[3]/m[4]:0))/12
+ }
+ const runs=labels.slice()
+ // Older uploads split labels and fractions at spaces.
+ for(const [x,y,t] of labels){
+  // Combine foot/inch dimensions separated by PDF kerning.
+  if(/^\d+'$/.test(t)){
+   const row=labels.filter(([a,b,v])=>a>=x&&a-x<220&&Math.abs(b-y)<4).sort((a,b)=>a[0]-b[0])
+   const line=row.map(l=>l[2]).join('')
+   if(/^\d+'-\d+"\s*x\s*\d+'-\d+"$/i.test(line))runs.push([(x+row.at(-1)[0])/2,y,line])
+  }
+  if(/^\d+-\d+$/.test(t)){
+   const row=labels.filter(([a,b,v])=>a>=x&&a-x<230&&Math.abs(y-b)<4&&/^(\d+-\d+|\d+\/\d+)$/.test(v)).sort((a,b)=>a[0]-b[0])
+   const j=row.findIndex((l,i)=>i&&l[2].includes('-'))
+   if(j>0){
+    const pair=row.slice(0,j+1+(row[j+1]?.[2].includes('/')?1:0))
+    runs.push([(x+pair.at(-1)[0])/2,y,pair.map((l,i)=>(i===j?'X ':'')+l[2]).join(' ')])
+   }
+  }
+  if(/^(primary|great|rec\.|cold)$/i.test(t)){
+   const next=labels.find(([a,b,v])=>a>x&&a-x<175&&Math.abs(b-y)<5&&/^(bedroom|room|cellar)$/i.test(v))
+   if(next)runs.push([(x+next[0])/2,y,t+' '+next[2]])
+  }
+ }
+ for(const [x,y,text] of runs){
+  const pair=text.split(/\s*[x×]\s*/i)
+  if(pair.length!==2||!text.includes('-'))continue
+  const [w,h]=pair.map(measure)
+  if(Math.min(w,h)>=2&&Math.max(w,h)<=80)dims.push({x,y,w,h,text})
+ }
+ for(const [x,y,text] of runs){
+  if(/^bedroom$/i.test(text)&&runs.some(([a,b,v])=>/^primary bedroom$/i.test(v)&&a<x&&x-a<90&&Math.abs(b-y)<5))continue
+  const key=norm(text.replace(/\s*#?\d+\s*$/,''))
+  const kind=recipes.find(k=>norm(k)===key||k===aliases[key])
+  if(!kind&&!['bath','bathroom','mechanical','coldcellar','utility','mudroom','storage','pantry','foyer','hall'].includes(key))continue
+  const d=dims.filter(d=>d.y>y&&d.y-y<95&&Math.abs(d.x-x)<55).sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0]
+  if(d&&!tags.some(t=>t.d===d)){
+   const prefix=key==='deck'&&labels.some(([a,b,v])=>/^covered$/i.test(v)&&Math.abs(x-a)<30&&y>b&&y-b<55)
+   tags.push({x,y,label:prefix?'COVERED DECK':text,kind,d})
+  }
+ }
+ return tags.slice(0,80)
+}
+
+function fitTag(tag,pixels,w,h,feet){
+ const {x,y,d}=tag
+ // Score parallel pairs at the printed spacing. Discount coloured cabinetry,
+ // dimension lines and furnishings, and prefer continuous neutral wall strokes.
+ function axis(vertical,center,size,start,span){
+  const limit=vertical?w:h,other=vertical?h:w
+  const from=Math.max(0,Math.round(start)),to=Math.min(other,Math.round(start+span))
+  const low=Math.max(0,Math.round(center-size*.94)),high=Math.min(limit-1,Math.round(center+size*.94))
+  const scores=new Float32Array(limit)
+  for(let a=low;a<=high;a++){
+   let count=0
+   for(let b=from;b<to;b+=2){
+    const i=(vertical?b*w+a:a*w+b)*4,r=pixels[i],g=pixels[i+1],blue=pixels[i+2]
+    if(g<214&&Math.max(r,g,blue)-Math.min(r,g,blue)<22)count++
+   }
+   scores[a]=Math.min(1,count*2/span)
+  }
+  let pos=center-size/2,best=-Infinity
+  const tol=Math.max(2,Math.min(9,Math.round(.18/feet)))
+  for(let a=low;a+size<=high;a++){
+   const b=Math.round(a+size)
+   let end=0
+   for(let k=-tol;k<=tol;k++)end=Math.max(end,(scores[b+k]||0)-Math.abs(k)*.02)
+   const score=scores[a]+end-.65*Math.abs((center-a)/size-.5)
+   if(score>best){best=score;pos=a}
+  }
+  return [pos,best]
+ }
+ function fit(W,H){
+  let a=x-W/2,b=y-H/2,u,v
+  for(let i=0;i<2;i++){
+   ;[a,u]=axis(true,x,W,b,H)
+   ;[b,v]=axis(false,y,H,a,W)
+  }
+  return {box:[a,b,a+W,b+H],score:u+v}
+ }
+ const W=d.w/feet,H=d.h/feet
+ if(Math.max(W,H)>Math.max(w,h)||Math.min(W,H)<10)return
+ const normal=fit(W,H),rotated=fit(H,W)
+ const result=rotated.score>normal.score+.25?rotated:normal
+ const [a,b,c,e]=result.box
+ if(a<0||b<0||c>w||e>h)return
+ // Check each edge individually. A weak edge can be an open zone or a stair void.
+ const support=[]
+ for(const [vertical,pos,start,stop] of [[true,a,b,e],[true,c,b,e],[false,b,a,c],[false,e,a,c]]){
+  let hits=0
+  for(let z=Math.ceil(start);z<stop;z++){
+   for(let t=Math.max(0,Math.round(pos)-5);t<=Math.min(Math.round(pos)+5,(vertical?w:h)-1);t++){
+    const i=4*(vertical?z*w+t:t*w+z)
+    if(pixels[i+1]<201&&Math.max(pixels[i],pixels[i+1],pixels[i+2])-Math.min(pixels[i],pixels[i+1],pixels[i+2])<25){hits++;break}
+   }
+  }
+  support.push(hits/(stop-start))
+ }
+ result.weak=Math.min(...support)<.42
+ if(tag.kind==='Deck'&&result.score<2.55)return
+ return {...result,label:tag.label,kind:tag.kind,printed:d.text,openings:[]}
 }
