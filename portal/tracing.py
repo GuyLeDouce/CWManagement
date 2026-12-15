@@ -1,0 +1,205 @@
+"""Project-local, calibrated sheet geometry. Measurements never come from client totals."""
+import json
+import math
+import pathlib
+import re
+import subprocess
+import sys
+from copy import deepcopy
+from . import guide,rooms,records
+from .domain import uid
+from .estimating import quantity
+
+LINE={'Interior wall','Exterior wall','Linear takeoff'}
+AREA={'Footprint','Roof plane','Area takeoff'}
+EXTRA=LINE|AREA
+
+def raster(raw,page):
+    try:
+        proc=subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('render_sheet.py')),str(page)],
+            input=raw,capture_output=True,timeout=20,env={'LANG':'C.UTF-8'})
+    except subprocess.TimeoutExpired:
+        raise ValueError('Drawing took too long. Export a single page at a lower resolution.')
+    if proc.returncode==2 and proc.stderr.startswith(b'Page not available'):
+        raise ValueError(proc.stderr.decode()[:90])
+    if proc.returncode:raise ValueError('Cannot read this drawing. Use an unlocked PDF, JPEG, WebP or PNG.')
+    meta,image=proc.stdout.split(b'\n',1)
+    return json.loads(meta),image
+
+def positive(v,limit=100000):
+    v=float(v)
+    if not 0<v<=limit:raise ValueError('Check dimensions and calibration.')
+    return v
+
+def point(p,s):
+    x,y=p
+    if not (0<=x<=s['width'] and 0<=y<=s['height']):raise ValueError('Point outside drawing.')
+    return x,y
+
+def cross(a,b,c):
+    return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+
+def intersects(a,b,c,d):
+    return (cross(a,b,c)*cross(a,b,d)<=0 and cross(c,d,a)*cross(c,d,b)<=0 and
+        all(max(min(a[i],b[i]),min(c[i],d[i]))<=min(max(a[i],b[i]),max(c[i],d[i])) for i in (0,1)))
+
+def measure(obj,s,scale):
+    pts=[point(p,s) for p in obj['points']]
+    line=obj['kind'] in LINE
+    if not (2 if line else 3)<=len(pts)<=100 or len(set(pts))!=len(pts):
+        raise ValueError('Trace distinct corners. Use up to 100 points per shape.')
+    edges=list(zip(pts,pts[1:]+([] if line else pts[:1])))
+    for i,(a,b) in enumerate(edges):
+        for j,(c,d) in enumerate(edges[i+2:],i+2):
+            if not line and not i and j==len(edges)-1:continue
+            if intersects(a,b,c,d):raise ValueError('The outline crosses itself. Correct the corners.')
+    perimeter=sum(math.dist(a,b) for a,b in edges)*scale
+    area=abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in edges))*scale**2/2 if not line else 0
+    if not line:positive(area,1000000)
+    if obj['kind']=='Roof plane':area*=math.hypot(1,guide.num(obj.get('pitch'))/12)
+    return round(area,3),round(positive(perimeter),3)
+
+def validate(sheet,geom,lib):
+    if not isinstance(geom,dict) or len(geom.get('shapes',[]))>150:raise ValueError('Limit each sheet to 150 shapes.')
+    cal=geom.get('scale')
+    factor=0
+    if cal:
+        a,b=[point(p,sheet) for p in cal['points']]
+        distance=math.dist(a,b)
+        if distance<5:raise ValueError('Use a longer dimension to calibrate.')
+        factor=positive(cal['feet'])/distance
+    if geom['shapes'] and not factor:raise ValueError('Set the scale first.')
+    ids=set()
+    for obj in geom['shapes']:
+        if not re.fullmatch('[a-f0-9]{16,32}',obj['id']) or obj['id'] in ids:raise ValueError('Invalid shape ID.')
+        ids.add(obj['id'])
+        if obj['kind'] not in EXTRA and obj['kind'] not in lib['recipes']:raise ValueError('Choose a valid template.')
+        if not 0<len(obj['name'].strip())<=90:raise ValueError('Name each shape using up to 90 characters.')
+        positive(obj.get('height') or geom.get('height'),100)
+        measure(obj,sheet,factor)
+        if obj.get('unit','SF') not in ('LF','EA','SF'):raise ValueError('Choose a unit.')
+        if obj['kind'] in EXTRA and obj.get('marks'):raise ValueError('Place openings in a room.')
+        if obj.get('frame','') not in ('','2×4','2×6','2×8'):raise ValueError('Check framing.')
+        if len(obj.get('marks',[]))>60:raise ValueError('Limit each room to 60 components.')
+        for m in obj.get('marks',[]):
+            point(m['at'],sheet)
+            if m['kind'] not in ('Door','Window','Closet','Feature wall'):raise ValueError('Unknown component.')
+            positive(m['w'],2000)
+            positive(m['h'],2000)
+            if not isinstance(m.get('link',''),str) or len(m.get('link',''))>90:raise ValueError('Check opening ID.')
+            if m.get('frame','') not in ('','2×4','2×6','2×8'):raise ValueError('Check opening framing.')
+            if not isinstance(m['type'],str) or len(m['type'])>80:raise ValueError('Check component type.')
+    return factor
+
+def textnum(n):
+    return str(round(n,4))
+
+def draft_for(sheet,geom,obj,scale,prior,lib):
+    kind=obj['kind']
+    area,perim=measure(obj,sheet,scale)
+    height=positive(obj.get('height') or geom['height'],100)
+    d=deepcopy(prior or dict(answers={k:[{}] for k in guide.STEPS},overrides={},step=0))
+    ans=d['answers']
+    r=ans['Room'][0]
+    r.update(name=obj['name'].strip(),floor=sheet['floor'],height=textnum(height),
+             area=textnum(area),perimeter=textnum(perim))
+    marks=obj.get('marks',[])
+    def vals(k):return [m for m in marks if m['kind']==k]
+    if kind=='Bedroom':
+        if not prior:
+            ans['Doors']=[{'door':'Single swing','frame':''}]
+            ans['Closets']=[{'type':''}]
+        parts={
+          'Doors':[dict(door=m['type'],frame=m.get('frame',''),dw=str(m['w']),dh=str(m['h']),link=m.get('link','')) for m in vals('Door')],
+          'Windows':[dict(type=m['type'],w=str(m['w']),h=str(m['h']),tag=m.get('link','')) for m in vals('Window')],
+          'Closets':[dict(type=m['type'],cw=textnum(float(m['w'])/12),cd=str(m['h']),frame=m.get('frame','')) for m in vals('Closet')],
+          'Feature walls':[dict(type=m['type'],length=textnum(float(m['w'])/12),height=textnum(float(m['h'])/12)) for m in vals('Feature wall')]}
+        for section,values in parts.items():
+            if values or section in d.get('traced',[]):
+                old=ans[section]
+                ans[section]=[{**(old[i] if i<len(old) else {}),**value} for i,value in enumerate(values)] or [{'type':'None','door':'None'}]
+        d['traced']=[k for k,v in parts.items() if v]
+        if obj.get('noCloset') and not parts['Closets']:ans['Closets']=[{'type':'None'}]
+        if obj.get('noDoor') and not parts['Doors']:ans['Doors']=[{'door':'None'}]
+        if obj.get('frame') and not parts['Doors'] and ans['Doors'][0].get('door')!='None':ans['Doors'][0]['frame']=obj['frame']
+    else:
+        d['step']=len(guide.STEPS)
+        inputs=dict(area=textnum(area),perimeter=textnum(perim),height=textnum(height),
+            doors=str(len(vals('Door'))),windows=str(len(vals('Window'))),
+            openings=textnum(sum(float(m['w'])*float(m['h'])/144 for m in vals('Door')+vals('Window'))),
+            trim_gap=textnum(sum(float(m['w'])/12 for m in vals('Door'))),
+            shelves=textnum(sum(float(m['w'])/12 for m in vals('Closet'))))
+        for k,v in obj.get('inputs',{}).items():
+            if k in rooms.MEASURES and k not in inputs and v!='': inputs[k]=textnum(guide.num(v))
+        d['takeoff']=dict(kind=kind,inputs=inputs,marks=marks,notes=obj.get('notes','')[:360],
+            selection=bool(obj.get('selection')),trade=obj.get('trade','')[:60],unit=obj.get('unit','SF'),
+            shower=obj.get('shower','None'),heated=bool(obj.get('heated')))
+    return d
+
+def project(state,sid,proposed,lib):
+    sheet=state['drawings'][sid]
+    scale=validate(sheet,proposed,lib)
+    builder=deepcopy(state.get('builder',dict(config={},drafts={})))
+    drafts=builder['drafts']
+    compare=sheet.get('compare')
+    links=sheet.get('links',{}).copy()
+    if compare:
+        links=sheet['baselineLinks'].copy()
+        for ref in links.values():
+            if ref in drafts:
+                drafts[ref].pop('published',None)
+                drafts[ref].pop('drawingStamp',None)
+    identifiers={o['id'] for o in proposed['shapes']}
+    for key,ident in list(links.items()):
+        if key not in identifiers or ident not in drafts:
+            if ident in drafts and not compare:raise ValueError('Remove the linked draft in Project builder before deleting its outline.')
+            if compare:drafts.pop(ident,None)
+            del links[key]
+    order=max((v['order'] for v in drafts.values()),default=0)
+    for obj in proposed['shapes']:
+        key=obj['id']
+        ident=links.setdefault(key,uid())
+        prior=drafts.get(ident)
+        if prior and prior.get('published'):
+            if prior.get('drawingStamp')!=source_stamp(obj,proposed):raise ValueError('Published geometry is locked. Start a separate revision sheet.')
+            continue
+        if prior and prior.get('drawingKind')!=obj['kind']:raise ValueError('Remove the linked draft before changing room type.')
+        if prior and prior.get('drawingStamp')==source_stamp(obj,proposed):continue
+        draft=draft_for(sheet,proposed,obj,scale,prior,lib)
+        order+=1
+        draft.update(order=prior['order'] if prior else order,drawing=sid,drawingKind=obj['kind'],drawingStamp=source_stamp(obj,proposed))
+        draft.pop('ready',None)
+        drafts[ident]=draft
+    return builder,links
+
+def source_stamp(obj,geom):
+    return records.version([obj,geom['scale'],geom.get('height')])
+
+def template_lines(d,defaults,add,errors,flags):
+    info=d['takeoff']
+    kind=info['kind']
+    args=info['inputs']
+    room=d['answers']['Room'][0]
+    if kind in EXTRA:
+        u=info['unit']
+        if u not in ('LF','SF','EA'):raise ValueError('Invalid takeoff unit.')
+        q=float(args['perimeter']) if u=='LF' else 1 if u=='EA' else float(args['area'])
+        if kind in LINE and u=='SF':q=float(args['perimeter'])*float(args['height'])
+        add(room['name'],q,u,trade=info['trade'] or kind,selection=info['selection'],body=info['notes'])
+        return
+    recipe=defaults['recipes'].get(kind,[])
+    temp=dict(inputs=args,parts=recipe,shower=info['shower'],heated=info['heated'])
+    values=rooms.measurements(temp)
+    for name in rooms.active(temp):
+        part=defaults['parts'][name]
+        qty=quantity(part['expr'],values)
+        if qty=='':errors.append('Enter measurements for '+name+' in Plan takeoff, or set unused counts to zero.');continue
+        finish=part.get('finish')
+        standards=defaults.get('standards',{})
+        detail=standards.get(room['floor'],{}).get(finish) or standards.get('All',{}).get(finish)
+        add(name,float(qty),part['unit'],trade=part['trade'],selection=part['selection'],
+            body=' · '.join(x for x in (part.get('body'),detail,info['notes']) if x))
+    for m in info['marks']:
+        if m['kind'] in ('Window','Feature wall'):
+            add(m['type']+' '+m['kind'],float(m['w'])*float(m['h'])/144,'SF',trade=m['kind'],selection=True,body=f"{m['w']} × {m['h']} in")
+    if not recipe:errors.append('This room has no active recipe. Configure its components in Room library.')

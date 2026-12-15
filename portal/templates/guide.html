@@ -4,6 +4,7 @@
 <div id="guide" data-csrf="{{ csrf }}" data-state="{{ payload|tojson|forceescape }}">
 <div class="breadcrumb">{{ project.name }} / Build</div>
 <div class="page-head"><h1>Project builder</h1><span role="status" id="saved">Internal workspace</span></div>
+<div class="buttons rollup"><a class="btn" href="{{url_for('plan_takeoff',pid=project.id)}}">Trace floor plans</a><a class="btn secondary" href="{{url_for('pricing_pack',pid=project.id)}}">Request pricing</a><a class="btn secondary" href="{{url_for('planning',pid=project.id)}}">Schedule</a><a class="btn secondary" href="{{url_for('ofc_workspace',pid=project.id)}}">OFC readiness</a></div>
 <div id="stage"></div>
 </div>
 <script defer src="{{ url_for('static',filename='guide.js') }}"></script>

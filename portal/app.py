@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import io
 import json
@@ -2314,15 +2315,21 @@ def build_guide(pid):
         catalog=source(db,'catalog')
         defaults=project_defaults(db,pid)
         defaults['tax']=(source(db,'sheet.'+pid+'.build') or {}).get('tax',1300)
-        defaults['parts']=rooms.library(db)['parts']
+        defaults.update(rooms.library(db),standards=state['standards'])
         drafts=b['drafts']
+        stale=set()
+        for drawing in state.get('drawings',{}).values():
+            for obj in drawing['geom']['shapes']:
+                ref=drawing['links'].get(obj['id'])
+                if ref in drafts and drafts[ref].get('drawingStamp')!=tracing.source_stamp(obj,drawing['geom']):
+                    stale.add(ref)
         def revision():
-            return records.version([b,templates,defaults,catalog])
+            return records.version([b,templates,defaults,catalog,sorted(stale)])
         if not writing:
             results=guide.previews(b,defaults,catalog)
             current=revision()
             for key,value in results.items():
-                if drafts[key].get('ready')!=guide.stamp(drafts[key],value): drafts[key].pop('ready',None)
+                if key in stale or drafts[key].get('ready')!=guide.stamp(drafts[key],value): drafts[key].pop('ready',None)
             return render_template('guide.html',project=project,kind='builder',payload=dict(builder=b,templates=templates,
                 version=current,steps=guide.STEPS,results=results,catalog=guide.catalog(catalog)))
         if request.form.get('version')!=revision():
@@ -2338,6 +2345,7 @@ def build_guide(pid):
                 drafts[rid]=dict(order=max([d['order'] for d in drafts.values()]+[0])+1,answers={},overrides={})
             if action in ('new','save','ready','template'):
                 d=drafts[rid]
+                if d.get('takeoff') and data.get('answers')!=d['answers']:abort(409)
                 if d.get('published'):abort(409)
                 answers=data['answers']
                 if not isinstance(answers,dict):abort(400)
@@ -2358,12 +2366,16 @@ def build_guide(pid):
                         templates[title]['Room']=[{**answers['Room'][0],'name':''}]
             elif action=='remove':
                 if drafts[rid].get('published'):abort(409)
+                sheet=state.get('drawings',{}).get(drafts[rid].get('drawing'))
+                if sheet:sheet['links']={k:v for k,v in sheet['links'].items() if v!=rid}
                 del drafts[rid]
             elif action!='publish':abort(400)
             if action=='template' and data.get('pricing'):
                 templates[title]['_links']=b['config'].get('links',{})
                 templates[title]['_rates']=b['config'].get('rates',{})
             results=guide.previews(b,defaults,catalog)
+            if (action=='ready' and rid in stale) or (action=='publish' and stale):
+                raise ValueError('Traced measurements have changed. Update builder drafts from Plan takeoff first.')
             if action=='ready':
                 if results[rid]['errors']:raise ValueError('Resolve the required fields first.')
                 d['ready']=guide.stamp(d,results[rid])
@@ -2380,3 +2392,111 @@ def build_guide(pid):
         except (ValueError,TypeError,AttributeError,KeyError,IndexError,ArithmeticError) as exc:
             # Abort the transaction even when publication has already begun.
             abort(422,str(exc) if isinstance(exc,ValueError) else 'Check the entered measurements and rates.')
+
+from . import tracing
+
+@app.route('/p/<pid>/takeoff',methods=['GET','POST'])
+def plan_takeoff(pid):
+    require_role(FINANCE)
+    if g.space!='build':abort(404)
+    action=request.form.get('action','')
+    writing=request.method=='POST'
+    upload=None
+    if writing and action=='upload':
+        with database() as db:project_access(db,pid)
+        try:
+            file=request.files.get('drawing')
+            if not file:raise ValueError('Choose an image or PDF first.')
+            blob=file.read(25*1024**2+1)
+            if len(blob)>25*1024**2:raise ValueError('Maximum drawing size is 25 MB.')
+            page=int(request.form.get('page','1'))
+            meta,upload=tracing.raster(blob,page)
+        except ValueError as e:return jsonify(error=str(e)),422
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:db.lock(pid)
+        state=rooms.get(db,pid)
+        sheets=state.setdefault('drawings',{})
+        sid=request.args.get('sheet') or next(iter(sheets),'')
+        if sid and sid not in sheets:abort(404)
+        sheet=sheets.get(sid)
+        lib=rooms.library(db)
+        catalog=source(db,'catalog')
+        defaults=project_defaults(db,pid)
+        defaults.update(lib,standards=state['standards'],tax=(source(db,'sheet.'+pid+'.build') or {}).get('tax',1300))
+        def revision():
+            return records.version([sheet,state.get('builder'),defaults,catalog])
+        if not writing:
+            choices=[dict(id=k,name=x['name'],floor=x['floor']) for k,x in sheets.items()]
+            return render_template('plan_takeoff.html',project=project,kind='builder',payload=dict(
+                sheet=sheet,sid=sid,choices=choices,version=revision(),floors=rooms.FLOORS,recipes=list(lib['recipes']),
+                measures=rooms.MEASURES,extra=sorted(tracing.EXTRA),guide=url_for('build_guide',pid=pid),
+                image=url_for('sheet_image',pid=pid,sid=sid) if sid else ''))
+        if request.form.get('version')!=revision():return jsonify(error='Sheet or estimate changed elsewhere. Reload before saving.'),409
+        try:
+            if action=='upload':
+                floor=read_text('floor')
+                if floor not in rooms.FLOORS:raise ValueError('Choose a floor.')
+                title=read_text('title',90) or secure_filename(file.filename)[:90] or floor
+                if request.form.get('compare'):
+                    if not sheet or sheet.get('compare') or not sheet['links'] or floor!=sheet['floor']:
+                        raise ValueError('Select the same floor and update the original drawing drafts first.')
+                    for obj in sheet['geom']['shapes']:
+                        ref=sheet['links'].get(obj['id'])
+                        if not ref or state['builder']['drafts'][ref].get('drawingStamp')!=tracing.source_stamp(obj,sheet['geom']):
+                            raise ValueError('Update the original sheet drafts before comparing revisions.')
+                ident=insert(db,pid,'plan',title,g.user['id'],data=dict(sheet='',revision='',due=''),body=f'Internal takeoff · {floor} · page {page}')
+                db.run('INSERT INTO assets VALUES(?,?,?,?)',(ident,'takeoff.jpg','image/jpeg',upload))
+                sheets[ident]=dict(**meta,name=title,page=page,floor=floor,links={},digest=hashlib.sha256(upload).hexdigest(),
+                                  geom=dict(height='9',shapes=[]))
+                if request.form.get('compare'):
+                    baseline=state['builder']
+                    results=guide.previews(baseline,defaults,catalog)
+                    def snapshot(ref):
+                        return results.get(ref) or baseline['drafts'][ref]['snapshot']
+                    sheets[ident].update(compare=sid,baselineLinks=sheet['links'],original=sheet['geom'],
+                        before={k:dict(sell=snapshot(v)['sell'],area=snapshot(v)['area'],missing=snapshot(v)['missing']) for k,v in sheet['links'].items()})
+                rooms.store(db,pid,state)
+                return jsonify(url=url_for('plan_takeoff',pid=pid,sheet=ident))
+            if not sheet:abort(404)
+            raw=request.form['geometry']
+            if len(raw)>350000:raise ValueError('Limit sheet data to 350 KB.')
+            geom=json.loads(raw)
+            if action not in ('preview','save','sync'):abort(400)
+            if sheet.get('compare') and action=='sync':abort(409)
+            builder,links=tracing.project(state,sid,geom,lib)
+            results=guide.previews(builder,defaults,catalog)
+            previous=state.get('builder',dict(config={},drafts={}))
+            prior=guide.previews(previous,defaults,catalog) if sheet['links'] else {}
+            overview={}
+            for key,ident in links.items():
+                draft=builder['drafts'][ident]
+                result=results.get(ident) or draft['snapshot']
+                old=sheet.get('before',{}).get(key) or prior.get(ident)
+                overview[key]=dict(delta=result['sell']-old['sell'] if old else None,
+                    deltaArea=result['area']-old['area'] if old else None,cost=result['cost'],sell=result['sell'],missing=result['missing'],
+                    errors=result['errors'],flags=result['flags'],published=bool(draft.get('published')),
+                    selections=sum(l['selection'] for l in result['lines'] if not l['excluded']),
+                    lines=[dict(name=l['name'],qty=l['qty'],unit=l['unit'],cost=l['total'],priced=l['price'] is not None,trade=l['trade'])
+                           for l in result['lines'] if not l['excluded']])
+            if action=='sync':
+                if not links:raise ValueError('Trace a room or scope first.')
+                state['builder']=builder
+                sheet['links']=links
+            if action!='preview':
+                sheet['geom']=geom
+                rooms.store(db,pid,state)
+            return jsonify(version=revision(),summary=overview,links=sheet['links'])
+        except (TypeError,ValueError,KeyError,AttributeError,IndexError,ArithmeticError) as e:
+            return jsonify(error=str(e) if isinstance(e,ValueError) else 'Check the drawing inputs.'),422
+
+@app.get('/p/<pid>/takeoff/<sid>/image')
+def sheet_image(pid,sid):
+    require_role(FINANCE)
+    with database() as db:
+        project_access(db,pid)
+        sheet=rooms.get(db,pid).get('drawings',{}).get(sid)
+        if not sheet:abort(404)
+        asset=db.one('SELECT content FROM assets WHERE id=?',(sid,))
+        if not asset or sheet['digest']!=hashlib.sha256(asset['content']).hexdigest():abort(409)
+    return send_file(io.BytesIO(asset['content']),mimetype='image/jpeg')

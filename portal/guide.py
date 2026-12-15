@@ -91,6 +91,14 @@ def evaluate(d,config,defaults,items,shared):
             related='' if item else items.related(name,part,trade,unit),context=item['context'] if item else '',vendor=item['vendor'] if item else '',tags=item['tags'] if item else '',
             cost_type=item['cost_type'] if item else '',catalog_id=item['catalog_id'] if item else '',
             manual=bool(override),changed=bool(override and override.get('base')!=original)))
+    if d.get('takeoff'):
+        from .tracing import template_lines
+        flags.clear()
+        if d['takeoff']['kind'] in ('Interior wall','Exterior wall','Linear takeoff'):
+            errors.clear()
+        part=d['takeoff']['kind']
+        template_lines(d,defaults,add,errors,flags)
+        return finish_preview(lines,errors,flags,pricing,rate,'',area,perimeter,height,ceiling,tax)
     def labour(name,h,trade='Carpentry'): add(name,h,'HR',trade=trade,typ='Labour')
     def sub(name,q=1,unit='EA',price=None,trade=None,selection=False,body=''):
         add(name,q,unit,price,trade,'Subcontract',selection,body)
@@ -365,6 +373,9 @@ def evaluate(d,config,defaults,items,shared):
     for x in lines:
         if x['type']=='Labour' and x['trade']=='Carpentry':
             x['trade']={'Ceiling':'Ceiling','Doors':'Doors','Windows':'Windows','Closets':'Millwork','Feature walls':'Millwork'}.get(x['component'],'Carpentry')
+    return finish_preview(lines,errors,flags,pricing,rate,hvac,area,perimeter,height,ceiling,tax)
+
+def finish_preview(lines,errors,flags,pricing,rate,hvac,area,perimeter,height,ceiling,tax):
     active=[x for x in lines if not x['excluded']]
     cost=sum(x['total'] for x in active)
     sell=sum(x['sell'] for x in active)
@@ -407,7 +418,7 @@ def publish(db,pid,user,state,builder,results):
         r=d['answers']['Room'][0]
         floor=r.get('floor','Main floor')
         if floor not in rooms.FLOORS: raise ValueError('Choose a floor.')
-        room=dict(floor=floor,name=r['name'].strip(),kind='Bedroom',inputs={k:str(result[k]) for k in ('area','perimeter','height','ceiling')},parts=[],overrides={},heated=False,shower='None',shared=[])
+        room=dict(floor=floor,name=r['name'].strip(),kind=d.get('drawingKind','Bedroom'),inputs={k:str(result[k]) for k in ('area','perimeter','height','ceiling')},parts=[],overrides={},heated=False,shower='None',shared=[])
         label=rooms.label(room)
         if label.casefold() in labels: raise ValueError('Duplicate room name on this floor.')
         labels.add(label.casefold())
@@ -424,7 +435,7 @@ def publish(db,pid,user,state,builder,results):
             scope=dict(**common,type='Selection' if x['selection'] else 'Specification',options=[],client_notes='',trade_notes='',due='',allowance=data['sell'])
             changes.append(dict(action='Add',name=x['name'],data=data,scope=scope,body=x['body'] or x['name']))
         rooms.apply(db,pid,user,changes)
-        insert(db,pid,'spec','Heating and cooling',user,audience='client',body=result['hvac'],data=dict(room=label,room_id=rid,category='Mechanical',type='Specification',options=[],lines=[],allowance=0,client_notes='',trade_notes='',due=''))
+        if not d.get('takeoff'):insert(db,pid,'spec','Heating and cooling',user,audience='client',body=result['hvac'],data=dict(room=label,room_id=rid,category='Mechanical',type='Specification',options=[],lines=[],allowance=0,client_notes='',trade_notes='',due=''))
         tasks(db,pid,user,label,result,builder['config'].get('Project',{}))
         d['published']=True
         d['snapshot']=result
@@ -442,6 +453,8 @@ def tasks(db,pid,user,label,result,config):
             ('Insulation',{'Insulation'}),('Boarding and ceiling',{'Drywall','Ceiling'}),
             ('Feature walls',{'Masonry','Feature walls'}),('Flooring',{'Flooring'}),
             ('Doors and millwork',{'Doors','Trim','Millwork','Carpentry'}),('Finishes',{'Painting','Coverings'})]
+    other={l['trade'] for l in result['lines']}-set().union(*(ts for _,ts in stages))
+    if other:stages.append(('Additional scope',other))
     for title,trades in stages:
         lines=[l for l in result['lines'] if not l['excluded'] and l['trade'] in trades and l['qty']]
         if not lines:continue

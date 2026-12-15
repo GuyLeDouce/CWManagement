@@ -1,0 +1,352 @@
+(()=>{
+'use strict'
+const $=k=>document.getElementById(k), app=$('takeoff'), cfg=JSON.parse(app.dataset.payload), sheet=cfg.sheet
+app.removeAttribute('data-payload')
+const esc=v=>String(v??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
+const price=n=>(n/100).toLocaleString('en-CA',{currency:'CAD',style:'currency'})
+const dist=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])
+const line=k=>['Interior wall','Exterior wall','Linear takeoff'].includes(k)
+const custom=k=>cfg.extra.includes(k)
+const tell=(s,bad=false)=>{$('say').textContent=s;$('say').className=bad?'warn':''}
+async function post(action,form=new FormData()){
+ form.set('version',cfg.version);form.set('action',action);form.set('_csrf',app.dataset.csrf)
+ const res=await fetch(location.href,{method:'POST',body:form})
+ if(!res.headers.get('content-type')?.includes('application/json'))throw Error('Request failed. Check file size or sign in again.')
+ const out=await res.json()
+ if(!res.ok)throw Error(out.error||'Save failed.')
+ return out
+}
+$('upload').onclick=()=>$('filebox').showModal()
+$('cancel').onclick=()=>$('filebox').close()
+$('fileform').onsubmit=async e=>{
+ e.preventDefault()
+ const form=new FormData(e.target)
+ e.submitter.disabled=true
+ $('uploadStatus').textContent='Reading drawing…'
+ try{location.assign((await post('upload',form)).url)}
+ catch(err){$('uploadStatus').textContent=err.message;e.submitter.disabled=false}
+}
+if(!sheet){$('start').onclick=$('upload').onclick;return}
+let geom=sheet.geom,tool='Select',sel='',marker=-1,history=[],future=[],points=[],hover=null,drag=null,totals={},dirty=false,timer,serial=0,queue=Promise.resolve(),z=1,ox=0,oy=0
+const cv=$('plan'),ctx=cv.getContext('2d'),img=new Image(),current=()=>geom.shapes.find(s=>s.id===sel)
+const factor=()=>geom.scale?geom.scale.feet/dist(...geom.scale.points):0
+const project=p=>[p[0]*z+ox,p[1]*z+oy]
+const unique=()=>crypto.randomUUID().replaceAll('-','')
+function metrics(s){
+ const f=factor(),p=s.points
+ let length=0,area=0
+ p.forEach(([x,y],i)=>{
+  const q=p[(i+1)%p.length]
+  if(i<p.length-1||!line(s.kind))length+=dist([x,y],q)
+  area+=x*q[1]-q[0]*y
+ })
+ const sf=line(s.kind)?0:Math.abs(area)*f*f/2*(s.kind==='Roof plane'?Math.hypot(1,(s.pitch||0)/12):1)
+ return {area:sf,length:length*f,label:(sf?sf.toFixed(1)+' SF · ':'')+(length*f).toFixed(1)+' LF'}
+}
+const coord=e=>{const rect=cv.getBoundingClientRect();return [(e.clientX-rect.left-ox)/z,(e.clientY-rect.top-oy)/z]}
+function clamp(p){return [Math.max(0,Math.min(sheet.width,p[0])),Math.max(0,Math.min(sheet.height,p[1]))]}
+function nearest(p,pts){
+ let best=null,r=11/z
+ for(const q of pts){const n=dist(p,q);if(n<r){r=n;best=q}}
+ return best
+}
+function snapped(e,skip){
+ let p=clamp(coord(e))
+ const last=points.at(-1)
+ if($('snap').checked&&!e.altKey){
+  const candidates=geom.shapes.flatMap(s=>s.points).filter(x=>x!==skip)
+  const corner=nearest(p,[...points,...candidates])||nearest(p,cfg.sheet.anchors)
+  if(corner)return [...corner]
+  if(last){if(Math.abs(last[0]-p[0])*z<7)p[0]=last[0];if(Math.abs(last[1]-p[1])*z<7)p[1]=last[1]}
+ }
+ if(e.shiftKey&&last)p[Math.abs(last[0]-p[0])<Math.abs(last[1]-p[1])?0:1]=last[Math.abs(last[0]-p[0])<Math.abs(last[1]-p[1])?0:1]
+ return p.map(x=>Math.round(x*100)/100)
+}
+function path(pts,closed){
+ ctx.beginPath()
+ pts.forEach((p,i)=>i?ctx.lineTo(...project(p)):ctx.moveTo(...project(p)))
+ if(closed)ctx.closePath()
+}
+function badge(p,t,c){
+ const [x,y]=project(p)
+ ctx.font='600 12px system-ui'
+ const w=ctx.measureText(t).width+14
+ ctx.fillStyle=c;ctx.fillRect(x-w/2,y-11,w,22)
+ ctx.fillStyle='white';ctx.textAlign='center';ctx.fillText(t,x,y+4)
+}
+function dot(p,c){
+ ctx.beginPath();ctx.arc(...project(p),5,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
+ ctx.lineWidth=2;ctx.strokeStyle=c;ctx.stroke()
+}
+function draw(){
+ const ratio=window.devicePixelRatio||1
+ ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,cv.width,cv.height)
+ if(img.naturalWidth)ctx.drawImage(img,ox,oy,sheet.width*z,sheet.height*z)
+ const layer=$('layer').value
+ if(layer==='Drawing only')return
+ for(const s of geom.shapes){
+  const v=totals[s.id],active=sel===s.id
+  const color=layer==='Missing prices'&&v?.missing?'#b44e12':active?'#00767c':line(s.kind)?'#8e5b26':'#2a5980'
+  path(s.points,!line(s.kind));ctx.lineWidth=active?3:2;ctx.strokeStyle=color;ctx.stroke()
+  if(!line(s.kind)){ctx.fillStyle=color+(active?'38':'18');ctx.fill()}
+  const center=s.points.reduce((a,p)=>[a[0]+p[0]/s.points.length,a[1]+p[1]/s.points.length],[0,0])
+  const extra=!v?'':layer==='Pricing'?' · '+price(v.sell)+(v.missing?'*':''):layer==='Selections'?' · '+v.selections+' choices':layer==='Missing prices'?' · '+v.missing+' open':''
+  badge(center,s.name+extra,color)
+  if(active)for(const p of s.points)dot(p,color)
+  s.marks.forEach((m,i)=>badge(m.at,m.kind[0]+(i+1),active&&i===marker?'#bf5411':'#673f89'))
+ }
+ if(geom.scale){
+  const pts=geom.scale.points
+  path(pts,false);ctx.lineWidth=2;ctx.strokeStyle='#b25313';ctx.stroke()
+  for(const p of pts)dot(p,'#b25313')
+ }
+ if(points.length){
+  const arr=hover?[...points,hover]:points
+  path(arr,false);ctx.lineWidth=2;ctx.strokeStyle='#087984';ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([])
+  points.forEach(p=>dot(p,'#00828a'))
+  if(hover&&factor())badge(hover,(dist(points.at(-1),hover)*factor()).toFixed(2)+' ft','#102e46')
+ }
+ if(hover&&tool!=='Select'&&tool!=='Pan')dot(hover,'#d96b29')
+}
+function fit(){
+ z=Math.min((cv.clientWidth-24)/sheet.width,(cv.clientHeight-24)/sheet.height)
+ ox=(cv.clientWidth-sheet.width*z)/2;oy=(cv.clientHeight-sheet.height*z)/2
+ draw()
+}
+new ResizeObserver(()=>{cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio;fit()}).observe(cv)
+img.onload=fit;img.onerror=()=>tell('Drawing unavailable or changed. Please add a new sheet.',true);img.src=cfg.image
+function zoom(scale,p=[cv.clientWidth/2,cv.clientHeight/2]){
+ const next=Math.min(24,Math.max(.02,z*scale))
+ ox=p[0]-(p[0]-ox)*next/z;oy=p[1]-(p[1]-oy)*next/z;z=next;draw()
+}
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.84:1.19,[e.offsetX,e.offsetY])}
+$('plus').onclick=()=>zoom(1.3);$('minus').onclick=()=>zoom(1/1.3);$('fit').onclick=fit
+$('layer').onchange=draw
+function summary(){
+ const all=Object.values(totals)
+ if(sheet.compare){
+  const old=Object.values(sheet.before)
+  const sum=(rows,k)=>rows.reduce((n,v)=>n+v[k],0)
+  $('difference').textContent=geom.scale?'Known price change '+price(sum(all,'sell')-sum(old,'sell'))+' · '+sum(old,'missing')+' previously unpriced · '+sum(all,'missing')+' now unpriced':''
+ }
+ $('price').textContent=price(all.reduce((n,v)=>n+v.sell,0))
+ $('unpriced').textContent=all.reduce((n,v)=>n+v.missing,0)+' unpriced · '+all.filter(v=>v.errors.length).length+' need inputs'
+ const v=totals[sel],target=$('details')
+ if(v&&target)target.innerHTML=(v.published?'<strong>Published · locked</strong>':v.delta===null?'':'<div class="quantity">Change from builder<br>'+price(v.delta)+' · '+v.deltaArea.toFixed(1)+' SF</div>')+'<strong>'+price(v.sell)+' before tax</strong><small>Cost '+price(v.cost)+' · '+v.selections+' selections</small>'+v.errors.map(t=>'<div class="warn">'+esc(t)+'</div>').join('')+'<details><summary>Quantities · '+v.lines.length+' lines</summary>'+v.lines.map(l=>'<div class="costrow">'+esc(l.name)+'<br>'+l.qty+' '+esc(l.unit)+' · '+(l.priced?price(l.cost):'Unpriced')+'</div>').join('')+'</details><details><summary>Review notes ('+v.flags.length+')</summary>'+v.flags.map(f=>'<p>'+esc(f)+'</p>').join('')+'</details>'
+ draw()
+}
+function request(action){
+ clearTimeout(timer)
+ const tick=++serial,raw=JSON.stringify(geom)
+ queue=queue.catch(()=>{}).then(async()=>{
+  const data=new FormData();data.set('geometry',raw)
+  const out=await post(action,data)
+  cfg.version=out.version;sheet.links=out.links
+  if(tick!==serial)return
+  totals=out.summary;dirty=false
+  $('syncstate').textContent=sheet.compare?'Comparison only · saved':action==='sync'?'Builder drafts updated':'Tracing saved · update drafts to apply changes'
+  summary()
+  if(action==='sync')location.assign(cfg.guide)
+ })
+ queue.catch(err=>{tell(err.message,true);$('syncstate').textContent='Changes not saved';$('studio').inert=false})
+ return queue
+}
+function remember(){history.push(structuredClone(geom));if(history.length>60)history.shift();future=[]}
+function changed(refresh=true){
+ dirty=true;serial++;clearTimeout(timer);$('syncstate').textContent='Unsaved · calculating…'
+ if(refresh)panel()
+ draw();timer=setTimeout(()=>request('save'),600)
+}
+function restore(from,to){
+ if(!from.length)return
+ to.push(geom);geom=from.pop();sel='';marker=-1;points=[];$('floorHeight').value=geom.height;changed()
+}
+$('undo').onclick=()=>{if(points.length){points.pop();draw()}else restore(history,future)}
+$('redo').onclick=()=>restore(future,history)
+$('save').onclick=()=>request('save')
+$('sync').onclick=()=>{
+ if(points.length)return tell('Finish or cancel the active trace first.',true)
+ if(!confirm('Update internal drafts from this sheet? Changed measurements and traced opening details replace those fields in linked drafts. Review before publishing.'))return
+ $('studio').inert=true;request('sync')
+}
+$('sheets').onchange=async e=>{const id=e.target.value;if(dirty)await request('save');location.assign(location.pathname+'?sheet='+id)}
+$('floorHeight').value=geom.height
+$('floorHeight').onchange=e=>{remember();geom.height=e.target.value;changed()}
+window.addEventListener('beforeunload',e=>{if(dirty||points.length){e.preventDefault();e.returnValue=true}})
+function choose(id,i=-1){sel=id;marker=i;panel();draw()}
+const types={Door:['Single swing','Double swing','Pocket','Sliding barn','French','Custom'],Window:['Fixed','Casement','Awning','Single hung','Double hung','Single slider','Double slider','Tilt and turn','Specialty','Combination','Custom'],Closet:['Reach-in','Double reach-in','Walk-in','Wardrobe','Custom'],'Feature wall':['Accent paint','Wallpaper','Horizontal shiplap','Vertical shiplap','Tongue and groove','Board and batten','Decorative mouldings','Wood slat panels','Reclaimed wood','Stone veneer','Brick veneer','Custom']}
+function mode(t){
+ if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
+ if(t==='Width'&&!current()?.marks[marker])return tell('Choose a placed opening or feature before tracing its width.',true)
+ if(t==='Detect'&&!sheet.boxes?.length)return tell('No closed PDF rectangles found. Use Room to trace corners manually.',true)
+ if((types[t]||t==='Width')&&totals[sel]?.published)return tell('Published room is locked.',true)
+ if(types[t]&&(!current()||custom(current().kind)))return tell('Select the room that owns this component first.',true)
+ if(points.length&&t!==tool&&!confirm('Discard the unfinished trace?'))return
+ points=[];tool=t;hover=null
+ document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t))
+ const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a closed vector rectangle. Check the outline before accepting it.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
+ tell(hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
+ cv.style.cursor=t==='Pan'?'grab':t==='Select'?'default':'crosshair';draw()
+}
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>mode(b.dataset.tool))
+$('clear').onclick=()=>{points=[];mode('Select')}
+function finish(){
+ if(!['Wall','Length','Area','Room'].includes(tool))return
+ const isLine=['Wall','Length'].includes(tool)
+ if(points.length<(isLine?2:3))return tell('Add more points first.',true)
+ const kind=({Room:'Bedroom',Wall:'Interior wall',Area:'Footprint',Length:'Linear takeoff'})[tool]
+ if(!kind)return
+ remember()
+ const s={id:unique(),name:kind+' #'+(geom.shapes.filter(x=>x.kind===kind).length+1),kind,points,marks:[],inputs:{},unit:isLine?'LF':'SF'}
+ geom.shapes.push(s);points=[];sel=s.id;marker=-1;mode('Select');changed()
+}
+$('finish').onclick=finish
+cv.onkeydown=e=>{if(e.key==='Escape')$('clear').click();if(e.key==='Enter')finish();if(e.key==='Backspace'){e.preventDefault();$('undo').click()}}
+cv.onpointerdown=e=>{
+ cv.focus({preventScroll:true});cv.setPointerCapture(e.pointerId)
+ if(tool==='Pan'||e.button===1){drag={pan:true,x:e.clientX-ox,y:e.clientY-oy};return}
+ const p=coord(e)
+ if(p[0]<0||p[1]<0||p[0]>sheet.width||p[1]>sheet.height)return
+ const s=current()
+ if(tool==='Select'){
+  const candidates=[...geom.shapes].reverse()
+  for(const o of candidates){
+   const i=o.marks.findIndex(m=>dist(p,m.at)*z<12)
+   if(i>=0){choose(o.id,i);if(!totals[o.id]?.published)drag={target:o.marks[i].at};return}
+  }
+  const corner=s&&nearest(p,s.points)
+  if(corner&&!totals[sel]?.published){drag={target:corner};return}
+  for(const o of candidates){
+   path(o.points,!line(o.kind));ctx.lineWidth=12
+   const [x,y]=project(p)
+   if(ctx.isPointInStroke(x*devicePixelRatio,y*devicePixelRatio)||(!line(o.kind)&&ctx.isPointInPath(x*devicePixelRatio,y*devicePixelRatio))){choose(o.id);return}
+  }
+  choose('');return
+ }
+ if((types[tool]||tool==='Width')&&!s)return tell('Select a room first.',true)
+ if(types[tool]&&s){
+  const [w,h]=({Door:[32,80],Window:[36,48],Closet:[72,24],'Feature wall':[120,Number(s.height||geom.height)*12]})[tool]
+  remember();s.marks.push({kind:tool,type:types[tool][0],at:snapped(e),w,h,frame:s.frame||''});marker=s.marks.length-1;mode('Select');changed();return
+ }
+ if(tool==='Detect'){
+  const area=v=>(v[2]-v[0])*(v[3]-v[1])
+  const box=sheet.boxes.filter(([a,b,c,d])=>a<=p[0]&&b<=p[1]&&c>=p[0]&&d>=p[1]).sort((a,b)=>area(a)-area(b))[0]
+  if(!box)return tell('No rectangle here. Trace the room corners instead.',true)
+  const [x,y,X,Y]=box
+  points=[[x,y],[X,y],[X,Y],[x,Y]];hover=null;tool='Room';draw()
+  tell('Check the suggested rectangle. Choose Finish to accept or Cancel to discard.')
+  return
+ }
+ const q=snapped(e)
+ if(points.length>=3&&dist(q,points[0])*z<10){finish();return}
+ if(nearest(q,points))return
+ points.push(q)
+ if(tool==='Width'&&points.length===2){
+  remember();s.marks[marker].w=+(dist(...points)*factor()*12).toFixed(2)
+  s.marks[marker].at=points[0].map((v,i)=>(v+points[1][i])/2)
+  points=[];mode('Select');changed();return
+ }
+ if(tool==='Scale'&&points.length===2){
+  const feet=prompt('Known distance in decimal feet (12 ft 6 in = 12.5)')
+  if(Number(feet)>0&&Number(feet)<=100000&&dist(...points)>=5){
+   remember();geom.scale={points,feet:Number(feet)}
+   if(sheet.compare&&!geom.shapes.length){
+    const old=sheet.original, [a,b]=old.scale.points,[c,d]=points
+    const theta=Math.atan2(d[1]-c[1],d[0]-c[0])-Math.atan2(b[1]-a[1],b[0]-a[0])
+    const k=old.scale.feet/dist(a,b)/factor()
+    const convert=([x,y])=>[c[0]+k*((x-a[0])*Math.cos(theta)-(y-a[1])*Math.sin(theta)),c[1]+k*((x-a[0])*Math.sin(theta)+(y-a[1])*Math.cos(theta))]
+    const transformed=structuredClone(old.shapes)
+    for(const shape of transformed){
+     shape.points=shape.points.map(convert)
+     for(const mark of shape.marks)mark.at=convert(mark.at)
+    }
+    if(transformed.some(o=>[...o.points,...o.marks.map(m=>m.at)].some(([x,y])=>x<0||y<0||x>sheet.width||y>sheet.height))){
+     geom=history.pop();points=[];draw();return tell('Old outlines fall outside the drawing. Check the reference points.',true)
+    }
+    geom.shapes=transformed;geom.height=old.height;$('floorHeight').value=geom.height
+   }
+   points=[];mode('Select');changed()
+  }else{points=[];tell('Scale unchanged. Pick two points at least five drawing pixels apart and enter a positive length.',true)}
+ }
+ draw()
+}
+cv.onpointermove=e=>{
+ if(drag?.pan){ox=e.clientX-drag.x;oy=e.clientY-drag.y}
+ else if(drag){
+  if(!drag.moved){remember();drag.moved=true}
+  const p=snapped(e,drag.target);drag.target.splice(0,2,...p)
+ }else hover=snapped(e)
+ draw()
+}
+cv.onpointerup=cv.onpointercancel=()=>{if(drag?.moved)changed();drag=null}
+function panel(){
+ $('metric').textContent=geom.scale?geom.scale.feet+' ft reference':'Scale required'
+ $('index').innerHTML='<strong>Traces · '+geom.shapes.length+'</strong>'+geom.shapes.map(s=>'<button class="'+(sel===s.id?'on':'')+'" data-select="'+s.id+'">'+esc(s.name)+' · '+metrics(s).label+'</button>').join('')
+ const s=current(),el=$('settings')
+ if(!s){el.innerHTML='<h2>'+(factor()?'Trace a space':'Calibrate the drawing')+'</h2><p>'+(factor()?'Choose Room to outline a finished space, Wall for a partition, or Area and Length for additional scope.':'Choose Scale and click the endpoints of a printed dimension.')+'</p><small>Page '+sheet.page+' of '+sheet.pages+' · '+sheet.anchors.length+' vector snap points</small>';return}
+ const m=s.marks[marker],a=m||s
+ function field(k,label,options=null,obj=a){
+  const v=obj[k]??''
+  return '<label>'+esc(label)+(Array.isArray(options)?'<select data-field="'+k+'">'+options.map(o=>'<option value="'+esc(o)+'" '+(o===v?'selected':'')+'>'+esc(o||'Choose')+'</option>').join('')+'</select>':'<input data-field="'+k+'" '+(options==='check'?'type="checkbox" '+(v?'checked':''):'type="'+(options==='text'?'text':'number')+'" min="0" step="any" maxlength="90" value="'+esc(v)+'"')+'>')+'</label>'
+ }
+ const framing=['','2×4','2×6','2×8']
+ let html='<h2>'+esc(m?m.kind+' · '+s.name:s.name)+'</h2><div class="quantity">'+metrics(s).label+'</div>'
+ if(m){
+  html+='<button data-select="'+s.id+'">← Room settings</button>'+field('type','Configuration',types[m.kind])+field('w','Width · in')+field('h',m.kind==='Closet'?'Depth · in':'Height · in')
+  if(['Door','Closet'].includes(m.kind))html+=field('frame','Framing',framing)
+  if(m.kind==='Door'||m.kind==='Window')html+=field('link',m.kind==='Door'?'Shared opening ID':'Window ID','text')
+ }else{
+  html+=field('name','Name','text')+field('kind','Template',custom(s.kind)?cfg.extra.filter(t=>line(t)===line(s.kind)):cfg.recipes)+field('height','Height override · ft')
+  if(custom(s.kind)){
+   html+=field('unit','Estimate quantity',line(s.kind)?['LF','SF','EA']:['SF','LF','EA'])+field('trade','Trade','text')+field('selection','Client selection','check')
+   if(s.kind==='Roof plane')html+=field('pitch','Roof rise per 12 in')
+   if(line(s.kind)&&s.unit==='SF')html+='<small>Length × height, one face</small>'
+  }else if(s.kind==='Bedroom'){
+   if(!s.marks.some(x=>x.kind==='Door'))html+=field('noDoor','No entry door','check')+(s.noDoor?'':field('frame','Entry framing',framing))
+   if(!s.marks.some(x=>x.kind==='Closet'))html+=field('noCloset','No closet','check')
+  }else{
+   html+='<details><summary>Additional measurements</summary>'+Object.entries(cfg.measures).filter(([k])=>!['area','perimeter','length','width','height','doors','windows','shelves','openings','trim_gap'].includes(k)).map(([k,v])=>field(k,v,null,s.inputs).replace('data-field','data-measure')).join('')+'</details>'+field('shower','Shower',['None','Tiled','Acrylic'])+field('heated','Heated floor','check')
+  }
+  if(s.kind!=='Bedroom')html+=field('notes','Scope notes','text')
+  html+=s.marks.map((x,i)=>'<button data-marker="'+i+'">'+esc(x.kind)+' '+(i+1)+' · '+esc(x.type)+'</button>').join('')
+ }
+ html+='<button id="delete">Remove '+(m?'component':'trace')+'</button><div id="details" class="stack"></div>'
+ el.innerHTML=html
+ if(totals[sel]?.published)el.querySelectorAll('input,select,#delete').forEach(n=>n.disabled=true)
+ el.querySelectorAll('[data-field],[data-measure]').forEach(input=>input.onchange=()=>{
+  const k=input.dataset.field||input.dataset.measure,obj=input.dataset.measure?s.inputs:a
+  remember();obj[k]=input.type==='checkbox'?input.checked:input.value
+  if(k==='kind'&&s.name.startsWith('Bedroom #'))s.name=s.kind+' #'+geom.shapes.filter(o=>o.kind===s.kind).length
+  changed(k==='kind'||k==='noDoor')
+ })
+ $('delete').onclick=()=>{
+  if(!m&&sheet.links[s.id])return tell('Remove the linked draft from Project builder first. Published rooms are locked.',true)
+  if(!confirm('Remove this '+(m?'component':'trace')+'?'))return
+  remember()
+  if(m){s.marks.splice(marker,1);marker=-1}else{geom.shapes=geom.shapes.filter(o=>o!==s);sel=''}
+  changed()
+ }
+ summary()
+}
+$('studio').addEventListener('click',e=>{
+ const d=e.target.dataset
+ if(d.select){choose(d.select);mode('Select')}
+ if(d.marker!==undefined)choose(sel,+d.marker)
+})
+$('export').onclick=async()=>{
+ await request('save')
+ const rows=[['Sheet','Floor','Room / scope','Category','Item','Quantity','Unit','Cost CAD','Price before tax CAD','Previous price CAD','Unpriced lines']]
+ for(const o of geom.shapes){
+  const t=totals[o.id]
+  if(!t)continue
+  const cells=[sheet.name,sheet.floor,o.name]
+  rows.push([...cells,'Summary',o.kind,metrics(o).area||metrics(o).length,metrics(o).area?'SF':'LF',t.cost/100,t.sell/100,t.delta===null?'':(t.sell-t.delta)/100,t.missing])
+  for(const l of t.lines)rows.push([...cells,l.trade,l.name,l.qty,l.unit,l.priced?l.cost/100:'Unpriced','','',''])
+ }
+ if(sheet.compare)for(const o of sheet.original.shapes)if(!totals[o.id])rows.push([sheet.name,sheet.floor,o.name,'Removed',o.kind,0,'',0,0,sheet.before[o.id].sell/100,0])
+ const cell=v=>'"'+(typeof v==='string'&&/^\s*[=+@-]/.test(v)?"'":'')+String(v).replaceAll('"','""')+'"'
+ const href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ const link=document.createElement('a');link.href=href;link.download='cedar-winds-takeoff.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),2000)
+}
+panel();mode(factor()?'Select':'Scale');request('preview')
+})()

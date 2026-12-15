@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='takeoff.css') }}">
+<section id="takeoff" data-csrf="{{ csrf }}" data-payload="{{ payload|tojson|forceescape }}">
+<div class="pairline"><div><div class="breadcrumb">{{ project.name }} / Project builder</div><h1>Plan takeoff</h1></div>
+<div class="buttons"><a class="btn secondary" href="{{ payload.guide }}">Review drafts</a><button id="upload" class="btn">+ Add sheet</button></div></div>
+<div id="say" role="status"></div>
+<dialog id="filebox"><form class="stack" id="fileform">
+<h2>Add a drawing</h2>
+<p>Upload a floor plan or detail with a known dimension. Each page becomes a private draft image in the Planroom. The original file stays with you.</p>
+<label>PDF or image · up to 25 MB<input type="file" name="drawing" required accept=".pdf,.jpg,.jpeg,.webp,.png"></label>
+<label>Drawing name<input name="title" placeholder="Main level · Revision A" maxlength="90"></label>
+<div class="pair"><label>Floor<select name="floor">{% for f in payload.floors %}<option {{ 'selected' if f==(payload.sheet.floor if payload.sheet else 'Main floor') }}>{{ f }}</option>{% endfor %}</select></label>
+<label>Page number<input name="page" type="number" required min="1" value="1"></label></div>
+{% if payload.sheet and payload.sheet.links and not payload.sheet.compare %}<label><input type="checkbox" name="compare"> Compare with this sheet only</label><small>Uses the current draft or published builder snapshot. Calibrate the new page using the same endpoints in the same order. No project records will change.</small>{% endif %}
+<div class="warn" id="uploadStatus"></div>
+<div class="buttons"><button type="button" id="cancel" class="btn secondary">Cancel</button><button class="btn">Open drawing</button></div>
+</form></dialog>
+{% if not payload.sheet %}
+<div class="empty-plan"><div class="blueprint">
+<svg viewBox="0 0 480 300" aria-hidden="true"><g stroke="#91c4ca" fill="none" stroke-width="4"><path d="M40 35H440V265H40ZM40 150H120M158 150H250M250 35V102M250 146V265M340 170H440M340 265V214"/><path stroke-width="1" d="M120 150V112Q158 112 158 150M250 102H294Q294 146 250 146M340 214H384Q384 170 340 170"/></g><path d="M40 35H250V150H40Z" fill="#17b9bd44" stroke="#19c6c2" stroke-width="3"/><g fill="#fff">{% for x in [40,250] %}{% for y in [35,150] %}<circle cx="{{x}}" cy="{{y}}" r="5"/>{% endfor %}{% endfor %}</g><text x="140" y="92" text-anchor="middle" fill="#fff">Bedroom</text></svg></div>
+<div><h2>Start with a floor plan</h2><ol><li>Set the scale with one known dimension.</li><li>Trace room boundaries and place openings.</li><li>Review quantities and pricing before creating drafts.</li></ol><button class="btn" id="start">Choose drawing</button></div></div>
+{% else %}
+{% if payload.sheet.compare %}<div class="notice">Revision comparison only · Use the same reference endpoints in the same order. Changes cannot be published from this sheet. <strong id="difference"></strong></div>{% endif %}
+<div id="sheetbar" class="pairline">
+<select id="sheets" aria-label="Drawing">{% for item in payload.choices %}<option value="{{item.id}}" {{ 'selected' if item.id==payload.sid }}>{{item.floor}} · {{ item.name }}</option>{% endfor %}</select>
+<label>Default height · ft <input id="floorHeight" type="number" min="1" max="100" step="any"></label>
+<select aria-label="Overlay" id="layer"><option>Rooms</option><option>Pricing</option><option>Selections</option><option>Missing prices</option><option>Drawing only</option></select>
+</div>
+<div id="studio">
+<div class="tools">
+{% for k in ['Select','Pan','Scale','Room','Detect','Wall','Area','Length','Door','Window','Closet','Feature wall','Width'] %}<button data-tool="{{ k }}">{{ k }}</button>{% endfor %}
+</div>
+<div id="work">
+<div id="viewport"><canvas id="plan" tabindex="0" aria-label="Trace drawing"></canvas><div id="zoom"><button id="minus">−</button><button id="fit">Fit</button><button id="plus">+</button></div></div>
+<div id="actions" class="pairline"><div><button id="undo">Undo</button><button id="redo">Redo</button><button id="finish">Finish</button><button id="clear">Cancel</button></div><label><input type="checkbox" id="snap" checked> Snap</label><span id="metric"></span></div>
+</div>
+<aside><div class="total"><small>Sheet price before tax</small><strong id="price">—</strong><span id="unpriced"></span></div>
+<div id="settings" class="stack"></div><div id="index"></div></aside>
+<div id="bottom" class="pairline"><span id="syncstate">Draft measurements only</span><div class="buttons"><button id="save">Save tracing</button><button id="export">Export takeoff</button><button id="sync" class="btn" {{ 'hidden' if payload.sheet.compare }}>Update builder drafts →</button></div></div>
+</div>
+<p class="muted">Trace inside finished faces. Count shared work once. Verify printed dimensions, rotations and any inconsistent scales. Use one drawing per scale. Drafts stay internal until reviewed.</p>
+{% endif %}
+</section>
+<script defer src="{{ url_for('static',filename='takeoff.js') }}"></script>
+{% endblock %}

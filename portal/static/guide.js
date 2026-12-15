@@ -48,12 +48,12 @@ function home(){
  rid='';d=null
  const list=Object.entries(drafts)
  const ready=list.filter(([,a])=>!a.published)
- stage.innerHTML=card('Bedrooms',row('Configure a room, check the takeoff, then publish all ready rooms together.',btn('new','+ New bedroom',false))+
+ stage.innerHTML=card('Rooms and scope',row('Configure a room, check the takeoff, then publish all ready rooms together.',btn('new','+ New bedroom',false))+
  Object.entries(s.templates).map(([title],i)=>btn('use/'+i,'Use '+title)).join(' ')+list.map(([id,a])=>{
  const room=a.answers.Room[0],v=a.snapshot||s.results[id]
  return '<div class="unit">'+row(esc(room.floor)+' / '+esc(room.name)+' · '+(a.published?'Published':a.ready?'Ready':'Draft'),(v.missing?'Partial ':'')+money(v.sell)+' · '+v.missing+' unpriced')+
- (a.published?'':btn('open/'+id,'Continue',false)+' '+btn('remove/'+id,'Remove draft'))+' '+btn('copy/'+id,'Duplicate')+'</div>'
- }).join(''))+(ready.length?card('Project review',row('Bedroom working budget · known costs',money(ready.reduce((n,[id])=>n+s.results[id].cost,0)))+row('Client price before tax · known lines',money(ready.reduce((n,[id])=>n+s.results[id].sell,0)))+'<p>Creates internal Build estimate lines and draft specifications, selections and linked schedule tasks. No client notification or approval. Published rooms are edited in the project modules.</p>'+btn('publish','Publish bedrooms',false)):'')
+ (a.published?'':btn('open/'+id,'Continue',false)+' '+btn('remove/'+id,'Remove draft'))+' '+(a.takeoff?'':btn('copy/'+id,'Duplicate'))+'</div>'
+ }).join(''))+(ready.length?card('Project review',row('Working budget · known costs',money(ready.reduce((n,[id])=>n+s.results[id].cost,0)))+row('Client price before tax · known lines',money(ready.reduce((n,[id])=>n+s.results[id].sell,0)))+'<p>Creates internal Build estimate lines and draft specifications, selections and linked schedule tasks. No client notification or approval. Published rooms are edited in the project modules.</p>'+btn('publish','Publish ready drafts',false)):'')
 }
 function rail(v){
  if(!v)return ''
@@ -77,16 +77,20 @@ function review(v){
  const check=linked.filter(l=>['Inferred unit','Related labour rate'].includes(l.match))
  return '<div class="unit"><strong>Catalog coverage</strong>'+row(linked.length+' of '+active.length+' lines linked',v.missing+' unpriced')+(check.length?note(check.length+' rates need confirmation. Check inferred units and related labour rates before quoting.'):'')+'</div><p>'+esc(v.hvac)+'</p>'+[...v.errors,...v.flags].map(note).join('')+'<div class="steps">'+['component','trade','code','category','match'].map(x=>btn('sort/'+x,(x===sort?'✓ ':'')+(x==='match'?'Catalog status':x))).join('')+'</div>'+
  [...sets].map(([k,ls])=>'<details class="unit"><summary>'+esc(k)+' · '+money(ls.reduce((n,[l])=>n+l.total,0))+'</summary>'+ls.map(([l,i])=>'<details class="unit"><summary class="'+(l.excluded?'strike':'')+'">'+esc(l.name)+' · '+l.qty+' '+l.unit+' · '+(l.price===null?'Unpriced':money(l.total))+(l.manual?' · Override':'')+(l.changed?' · Check quantity':'')+'</summary><p>'+esc(l.body)+' · '+esc(l.match)+' · '+esc(l.catalog||l.code)+' '+esc(l.context)+' · '+esc(l.trade)+' · '+(l.selection?'Selection':'Specification')+'</p>'+(l.related?note('Related item only · verify scope and units. No price applied from '+l.related):'')+row('Calculated '+l.base+' '+l.unit+' × '+(l.price===null?'—':money(l.price)),btn('edit/'+i,'Adjust line'))+'</details>').join('')+'</details>').join('')+
- '<p>Missing rates are flagged and excluded. Confirm takeoffs and pricing before issuing documents.</p>'+btn('template','Save company template')
+ '<p>Missing rates are flagged and excluded. Confirm takeoffs and pricing before issuing documents.</p>'+(d.takeoff?'':btn('template','Save company template'))
 }
 function render(){
  bindings=[]
  const key=steps[step], v=s.results[rid]
+ if(d.takeoff){
+ stage.innerHTML='<div class="work">'+card(d.answers.Room[0].name,'<p>Change geometry and measurements in Plan takeoff. Adjust rates or quantities below.</p>'+review(v)+'<div class="pairline">'+btn('home','Back')+btn('ready','Ready for publish',false)+'</div>')+'<aside class="rail" id="rail">'+rail(v)+'</aside></div>'
+ return
+ }
  const hints={Room:'Enter decimal feet, or enter area and perimeter from your plans. Closet areas are separate by default.',Doors:'Choose framing for each opening. Use the same shared ID in both rooms to count a door once. Default 32 × 80 in, solid core, privacy hardware.',Windows:'Enter rough openings. Vinyl, double Low-E argon, white inside and out unless overridden.',Closets:'Confirm a closet type or choose None. Standard reach-in includes a shelf, rod, light and switch.',Electrical:'Two bedside receptacles count toward the preliminary total. Confirm locations with the electrician. Fan preparation and a smoke/CO alarm are included.',Mechanical:v?.hvac,Sound:'Enter the same unique wall ID on both sides of a shared partition.',Finishes:'Closet finishes default to painted drywall. Flooring and baseboards follow the bedroom.',Ceiling:'Partial feature areas leave the balance as painted drywall. Enter the highest point for vaulted ceilings.'}
  const body=key==='Review'?review(v):'<p>'+esc(hints[key]||'Choose applicable options. Leave optional fields blank to inherit standards.')+'</p>'+
  d.answers[key].map((a,i)=>'<div class="unit">'+(d.answers[key].length>1?row(key+' '+(i+1),btn('drop/'+i,'Remove')):'')+fields(a,schema[key](a))+'</div>').join('')+(repeat.includes(key)?btn('add','+ Add another'):'')+
  (step===0?'<details><summary>Floor standards · '+esc(d.answers.Room[0].floor)+'</summary>'+fields(floorCfg(),'height:Ceiling height · ft|flooring:Flooring:text|paint:Wall finish:text|base:Baseboard:text|ceiling:Ceiling:'+ceiling+'|heat:Heating:text|cool:Cooling:text')+'</details><details><summary>Project defaults and pricing</summary>'+fields(cfg.Project??={},'trim:Trim finish:Stained,Painted|dw:Door width · in|dh:Door height · in|waste:Trim waste %|window:Window material:text|glass:Glazing:text|colour:Exterior colour:text|cover:Window coverings:None,Supplier,Cedar Winds|density:SF per pot light (30)|sound:Sound insulation:'+sound+'|start:Bedroom work starts:date|capacity:Crew hours per day (8)')+'<p>Markup or margin comes from project settings. Tax follows the Build worksheet. Schedule tasks allow at least one workday per stage. Leave the start blank for undated drafts. Changes to shared standards apply across unpublished rooms.</p></details>':'')
- stage.innerHTML='<div class="pairline">'+btn('home','← Bedrooms')+'<strong>'+esc(d.answers.Room[0].name)+' · '+(step+1)+' / '+steps.length+'</strong></div><progress value="'+(step+1)+'" max="'+steps.length+'"></progress><div class="steps">'+steps.map((k,i)=>'<button class="'+(i===step?'on':'')+'" data-go="step/'+i+'">'+esc(k)+'</button>').join('')+'</div><div class="work">'+card(key,body+'<div class="pairline">'+btn(step?'back':'home',step?'Back':'Save & exit')+btn(key==='Review'?'ready':'next',key==='Review'?'Ready for publish':'Continue →',false)+'</div>')+'<aside class="rail" id="rail">'+rail(v)+'</aside></div>'
+ stage.innerHTML='<div class="pairline">'+btn('home','← Rooms and scope')+'<strong>'+esc(d.answers.Room[0].name)+' · '+(step+1)+' / '+steps.length+'</strong></div><progress value="'+(step+1)+'" max="'+steps.length+'"></progress><div class="steps">'+steps.map((k,i)=>'<button class="'+(i===step?'on':'')+'" data-go="step/'+i+'">'+esc(k)+'</button>').join('')+'</div><div class="work">'+card(key,body+'<div class="pairline">'+btn(step?'back':'home',step?'Back':'Save & exit')+btn(key==='Review'?'ready':'next',key==='Review'?'Ready for publish':'Continue →',false)+'</div>')+'<aside class="rail" id="rail">'+rail(v)+'</aside></div>'
 }
 function save(action='save',extra={}){
  clearTimeout(timer)
@@ -185,12 +189,12 @@ stage.addEventListener('click',async ev=>{
  if(act==='template')return choose(d.answers,true)
  if(act==='edit')return edit(s.results[rid].lines[i])
  if(act==='remove'){
- if(confirm('Permanently remove only this unpublished bedroom draft?')){rid=i;await save('remove');home()}
+ if(confirm('Permanently remove only this unpublished draft?')){rid=i;await save('remove');home()}
  return
  }
  if(act==='publish'){
- if(Object.values(drafts).some(a=>!a.published&&!a.ready)){alert('Mark each draft bedroom ready first.');return}
- if(prompt('Publish all ready bedroom drafts into Build? Unpriced lines remain flagged. Type Publish to confirm.')==='Publish'){await save('publish',{confirm:'Publish'});location.reload()}
+ if(Object.values(drafts).some(a=>!a.published&&!a.ready)){alert('Mark each draft ready first.');return}
+ if(prompt('Publish all ready drafts into Build? Unpriced lines remain flagged. Type Publish to confirm.')==='Publish'){await save('publish',{confirm:'Publish'});location.reload()}
  return
  }
  if(act==='home')return home()

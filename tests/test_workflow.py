@@ -23,6 +23,11 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def setUp(self):
+        # Tests share a temporary database. Keep throttle windows local to a test.
+        with database(write=True) as db:
+            db.run("DELETE FROM attempts")
+
     def login(self, email, password="member-test-password"):
         c = app.test_client()
         self.assertEqual(c.get("/login").status_code, 200)
@@ -104,6 +109,75 @@ class PortalWorkflow(unittest.TestCase):
         with patch("portal.auth.smtp_ready",return_value=True), patch("portal.auth.smtp_connection") as mail:
             self.post(owner,draft+"/notify")
             self.assertEqual(mail.return_value.__enter__.return_value.send_message.call_count,1)
+
+    def test_plan_takeoff(self):
+        import html,json,re
+        from reportlab.pdfgen.canvas import Canvas
+        from portal import rooms
+        c=self.login('owner@example.test','owner-test-password')
+        base=self.post(c,'/projects',dict(name='Plan test',address='Lake',closeout='10000')).location
+        pid=base.split('/')[-1]
+        path=base+'/takeoff'
+        def read(path):
+            return json.loads(html.unescape(re.search('data-(?:payload|state)="(.*?)"',c.get(path).text)[1]))
+        def post(action,expected=200):
+            return self.post(c,path,dict(action=action,version=state['version'],geometry=json.dumps(geometry)),expected).json
+        state=read(path)
+        pdf=io.BytesIO()
+        canvas=Canvas(pdf,pagesize=(600,400))
+        canvas.showPage()
+        canvas.rect(100,100,300,200)
+        canvas.save();pdf.seek(0)
+        path=self.post(c,path,dict(action='upload',drawing=(pdf,'sample.pdf'),floor='Main floor',page=2,
+                                   version=state['version']),200).json['url']
+        state=read(path)
+        self.assertEqual(state['sheet']['pages'],2)
+        self.assertTrue(state['sheet']['boxes'])
+        self.assertEqual(c.get(state['image']).mimetype,'image/jpeg')
+        obj=dict(id='a'*32,kind='Bedroom',name='Lake',points=[[0,0],[1200,0],[1200,1000],[0,1000]],
+                 marks=[dict(kind='Window',type='Fixed',at=[700,0],w=36,h=48)],noCloset=True,frame='2×4')
+        geometry=dict(scale=dict(points=[[0,0],[1200,0]],feet=12),height=9,shapes=[obj])
+        saved=post('save')
+        post('save',409)
+        with database() as db:
+            self.assertFalse(entries(db,pid,'estimate'))
+            self.assertNotIn('builder',rooms.get(db,pid))
+        state=saved
+        state=post('sync')
+        rid=state['links'][obj['id']]
+        guide=read(base+'/builder')
+        room=guide['results'][rid]
+        self.assertEqual((room['area'],room['perimeter']),(120,44))
+        self.assertTrue(any('Window installation'==l['name'] for l in room['lines']))
+        obj['points'][1][0]=obj['points'][2][0]=1400
+        state=post('save')
+        self.assertEqual(state['summary'][obj['id']]['deltaArea'],20)
+        data=guide['builder']['drafts'][rid]
+        self.post(c,base+'/builder',dict(version=guide['version'],change=json.dumps(dict(action='ready',rid=rid,
+            config={},answers=data['answers'],overrides={}))),409)
+        state=post('sync')
+        self.assertEqual(state['links'][obj['id']],rid)
+        self.assertEqual(read(base+'/builder')['results'][rid]['area'],140)
+        obj['points'][1],obj['points'][2]=obj['points'][2],obj['points'][1]
+        post('save',422)
+
+    def test_plan_generic_scope(self):
+        from portal import tracing,rooms,guide
+        sid=uid()
+        lib=rooms.defaults()
+        state={'drawings':{sid:dict(floor='Upper floor',width=1200,height=1100,links={})}}
+        shapes=[dict(id=uid(),name='Office',kind='Home office',points=[[0,0],[1200,0],[1200,1000],[0,1000]],
+            inputs=dict(fixtures='1',pots='4',switches='2',outlets='4')),
+            dict(id=uid(),name='North siding',kind='Exterior wall',points=[[0,0],[1200,0]],unit='SF',trade='Exterior'),
+            dict(id=uid(),name='Roof west',kind='Roof plane',points=[[0,0],[1200,0],[1200,1000],[0,1000]],pitch=9)]
+        geom=dict(height=9,scale=dict(points=[[0,0],[1200,0]],feet=12),shapes=shapes)
+        b,links=tracing.project(state,sid,geom,lib)
+        v=guide.previews(b,dict(**lib,pricing='Markup',rate=1000),[])
+        office,wall,roof=[v[links[o['id']]] for o in shapes]
+        self.assertFalse(office['errors'])
+        self.assertTrue(any(l['qty']==120 and l['name']=='Floor covering' for l in office['lines']))
+        self.assertEqual(wall['lines'][0]['qty'],108)
+        self.assertEqual(roof['lines'][0]['qty'],150)
 
     def test_guided_bedroom(self):
         import re,json,html
