@@ -204,7 +204,14 @@ function draw(){
   const extra=!v?'':layer==='Pricing'?' · '+price(v.sell)+(v.missing?'*':''):layer==='Selections'?' · '+v.selections+' choices':layer==='Missing prices'?' · '+v.missing+' open':''
   badge(center,s.name+extra,color)
   if(active)for(const p of s.points)dot(p,color)
-  s.marks.forEach((m,i)=>badge(m.at,m.kind[0]+(i+1),active&&i===marker?'#bf5411':'#673f89'))
+  s.marks.forEach((m,i)=>{
+   const color=active&&i===marker?'#bf5411':electrical(m.kind)?'#125788':'#673f89'
+   if(m.ends){
+    path(m.ends,false);ctx.lineWidth=4;ctx.strokeStyle=color;ctx.stroke()
+    if(active)m.ends.forEach(p=>dot(p,color))
+   }
+   badge(m.at,m.ends?(m.w/12).toFixed(2)+' LF':symbol(m)+(electrical(m.kind)?'':i+1),color)
+  })
  }
  if(geom.scale){
   const pts=geom.scale.points
@@ -298,7 +305,7 @@ $('floorHeight').value=geom.height
 $('floorHeight').onchange=e=>{remember();geom.height=e.target.value;changed()}
 window.addEventListener('beforeunload',e=>{if(dirty||points.length){e.preventDefault();e.returnValue=true}})
 function choose(id,i=-1){sel=id;marker=i;panel();draw()}
-const types={Door:['Single swing','Double swing','Pocket','Sliding barn','French','Custom'],Window:['Fixed','Casement','Awning','Single hung','Double hung','Single slider','Double slider','Tilt and turn','Specialty','Combination','Custom'],Closet:['Reach-in','Double reach-in','Walk-in','Wardrobe','Custom'],'Feature wall':['Accent paint','Wallpaper','Horizontal shiplap','Vertical shiplap','Tongue and groove','Board and batten','Decorative mouldings','Wood slat panels','Reclaimed wood','Stone veneer','Brick veneer','Custom']}
+const types={Light:['Ceiling light','Pot light','Ceiling fan','Fan with light'],Switch:['Single','Double'],Receptacle:['Duplex'],Door:['Single swing','Double swing','Pocket','Sliding barn','French','Custom'],Window:['Fixed','Casement','Awning','Single hung','Double hung','Single slider','Double slider','Tilt and turn','Specialty','Combination','Custom'],Closet:['Reach-in','Double reach-in','Walk-in','Wardrobe','Custom'],'Feature wall':['Accent paint','Wallpaper','Horizontal shiplap','Vertical shiplap','Tongue and groove','Board and batten','Decorative mouldings','Wood slat panels','Reclaimed wood','Stone veneer','Brick veneer','Custom']}
 const review=$('reviewScan')
 let scanCache
 $('dismissScan').onclick=()=>review.close()
@@ -373,7 +380,7 @@ async function scanRooms(at){
    for(const [j,el] of row.marks.entries()){
     if(!el.value)continue
     const gap=row.openings[j]
-    if(taken.some(m=>dist(m.at,gap.at)*factor()<.85)){
+    if(taken.some(m=>['Door','Window'].includes(m.kind)&&dist(m.at,gap.at)*factor()<.85)){
      $('scanCount').textContent='Shared opening selected twice. Assign it to one room only.';return
     }
     const mark={at:gap.at,w:gap.width,h:el.value==='Door'?80:48,type:types[el.value][0],kind:el.value,frame:''}
@@ -396,15 +403,27 @@ async function scanRooms(at){
   tell('Added '+added.length+' room traces. Verify corners, opening sizes and framing before updating drafts.')
  }
 }
+const electrical=k=>['Light','Switch','Receptacle'].includes(k)
+function updateRun(m){
+ m.w=+(dist(...m.ends)*factor()*12).toFixed(4)
+ m.at=m.ends[0].map((x,i)=>(x+m.ends[1][i])/2)
+}
+function symbol(m){
+ if(m.kind==='Switch')return (m.dimmer?'D':'S')+(m.type==='Double'?(m.secondDimmer?'D':'S'):'')
+ if(m.kind==='Light')return {'Ceiling light':'L','Pot light':'P','Ceiling fan':'F','Fan with light':'FL'}[m.type]
+ return m.kind==='Receptacle'?'R':m.kind[0]
+}
 function openingHint(){
  const hint=$('openingHelp')
  if(!hint)return
+ if(tool==='Closet'){hint.textContent='Click both ends of the closet run. Shift locks direction.';return}
+ if(electrical(tool)){hint.textContent='Click the drawing to place the '+tool.toLowerCase()+'. Esc cancels.';return}
  hint.textContent=tool==='Width'?'Click both ends of the opening to measure its width.': ['Door','Window'].includes(tool)?'Click the centre of the '+tool.toLowerCase()+' on the drawing. Esc cancels.':'Place a missing opening, then confirm its size in inches.'
 }
 function mode(t){
  if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
  if(edits[t]&&(!current()||totals[sel]?.published))return tell('Choose an unpublished room first.',true)
- if(t==='Width'&&!current()?.marks[marker])return tell('Choose a placed opening or feature before tracing its width.',true)
+ if(t==='Width'&&(!current()?.marks[marker]||electrical(current().marks[marker].kind)||current().marks[marker].ends))return tell('Choose a placed opening or feature before tracing its width.',true)
 
  if((types[t]||t==='Width')&&totals[sel]?.published)return tell('Published room is locked.',true)
  if(types[t]&&(!current()||custom(current().kind)))return tell('Select the room that owns this component first.',true)
@@ -412,7 +431,7 @@ function mode(t){
  if(t!=='Room'&&t!=='Detect'&&placing){placing='';shelf()}
  points=[];tool=t;hover=null;openingHint()
  document.querySelectorAll('[data-tool],[data-edit]').forEach(b=>b.classList.toggle('on',(b.dataset.tool||b.dataset.edit)===t))
- const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a room near its name to review the suggested outline.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
+ const hint={Closet:'Click the two ends of the closet run. Shift locks direction.',Width:'Click both ends to measure the selected component width.',Detect:'Click inside a room near its name to review the suggested outline.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
  tell(edits[t]||hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
  cv.style.cursor=t==='Pan'?'grab':t==='Select'?'default':'crosshair';draw()
 }
@@ -457,8 +476,12 @@ cv.onpointerdown=e=>{
  if(tool==='Select'){
   const candidates=[...geom.shapes].reverse()
   for(const o of candidates){
+   for(const [idx,m] of o.marks.entries()){
+    const endpoint=m.ends&&nearest(p,m.ends)
+    if(endpoint){choose(o.id,idx);if(!totals[o.id]?.published)drag={target:endpoint,run:m};return}
+   }
    const i=o.marks.findIndex(m=>dist(p,m.at)*z<12)
-   if(i>=0){choose(o.id,i);if(!totals[o.id]?.published)drag={target:o.marks[i].at};return}
+   if(i>=0){choose(o.id,i);if(!o.marks[i].ends&&!totals[o.id]?.published)drag={target:o.marks[i].at};return}
   }
   const corner=s&&nearest(p,s.points)
   if(corner&&!totals[sel]?.published){drag={target:corner};return}
@@ -470,6 +493,19 @@ cv.onpointerdown=e=>{
   choose('');return
  }
  if((types[tool]||tool==='Width')&&!s)return tell('Select a room first.',true)
+ if(tool==='Closet'&&s){
+  const q=snapped(e)
+  if(!points.length){points=[q];draw();return}
+  if(dist(points[0],q)*factor()<.1)return tell('Choose a longer closet run.',true)
+  remember();delete s.noCloset
+  const run={kind:'Closet',type:types.Closet[0],ends:[points[0],q],h:24,frame:s.frame||''}
+  updateRun(run);s.marks.push(run);marker=s.marks.length-1
+  points=[];mode('Select');changed();return
+ }
+ if(electrical(tool)&&s){
+  remember();s.marks.push({kind:tool,type:types[tool][0],at:clamp(p)})
+  marker=s.marks.length-1;mode('Select');changed();return
+ }
  if(types[tool]&&s){
   const [w,h]=({Door:[32,80],Window:[36,48],Closet:[72,24],'Feature wall':[120,Number(s.height||geom.height)*12]})[tool]
   remember();if(tool==='Door')delete s.noDoor
@@ -497,13 +533,14 @@ cv.onpointerdown=e=>{
     const transformed=structuredClone(old.shapes)
     for(const shape of transformed){
      shape.points=shape.points.map(convert)
-     for(const mark of shape.marks)mark.at=convert(mark.at)
+     for(const mark of shape.marks){mark.at=convert(mark.at);if(mark.ends)mark.ends=mark.ends.map(convert)}
     }
-    if(transformed.some(o=>[...o.points,...o.marks.map(m=>m.at)].some(([x,y])=>x<0||y<0||x>sheet.width||y>sheet.height))){
+    if(transformed.some(o=>[...o.points,...o.marks.flatMap(m=>m.ends||[m.at])].some(([x,y])=>x<0||y<0||x>sheet.width||y>sheet.height))){
      geom=history.pop();points=[];draw();return tell('Old outlines fall outside the drawing. Check the reference points.',true)
     }
     geom.shapes=transformed;geom.height=old.height;$('floorHeight').value=geom.height
    }
+   for(const shape of geom.shapes)for(const mark of shape.marks)if(mark.ends)updateRun(mark)
    points=[];mode('Select');changed()
   }else{points=[];tell('Scale unchanged. Pick two points at least five drawing pixels apart and enter a positive length.',true)}
  }
@@ -513,7 +550,7 @@ cv.onpointermove=e=>{
  if(drag?.pan){ox=e.clientX-drag.x;oy=e.clientY-drag.y}
  else if(drag){
   if(!drag.moved){remember();drag.moved=true}
-  const p=snapped(e,drag.target);drag.target.splice(0,2,...p)
+  const p=snapped(e,drag.target);drag.target.splice(0,2,...p);if(drag.run)updateRun(drag.run)
  }else hover=edits[tool]&&tool!=='Cut corner'?coord(e):snapped(e)
  draw()
 }
@@ -521,7 +558,8 @@ cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=()=>{
  if(drag?.pan)cv.style.cursor=drag.cursor
  if(drag?.moved){
   const s=current()
-  if(s&&!line(s.kind)&&s.points.includes(drag.target)&&!validOutline(s.points)){
+  if(drag.run&&drag.run.w<1){geom=history.pop();panel();draw();tell("Keep closet endpoints apart.",true)}
+  else if(s&&!line(s.kind)&&s.points.includes(drag.target)&&!validOutline(s.points)){
    geom=history.pop();panel();draw();tell('That move crosses or collapses a wall. The previous outline was restored.',true)
   }else changed()
  }
@@ -538,15 +576,20 @@ function panel(){
   const v=obj[k]??''
   return '<label>'+esc(label)+(Array.isArray(options)?'<select data-field="'+k+'">'+options.map(o=>'<option value="'+esc(o)+'" '+(o===v?'selected':'')+'>'+esc(o||'Choose')+'</option>').join('')+'</select>':'<input data-field="'+k+'" '+(options==='check'?'type="checkbox" '+(v?'checked':''):'type="'+(options==='text'?'text':'number')+'" min="0" step="any" maxlength="90" value="'+esc(v)+'"')+'>')+'</label>'
  }
+ const measured=new Set(s.marks.flatMap(x=>x.kind==='Switch'?['switches','dimmers']:x.kind==='Receptacle'?['outlets']:x.kind==='Light'?[{'Ceiling light':'fixtures','Pot light':'pots','Ceiling fan':'fans','Fan with light':'combos'}[x.type]]:[]))
  const framing=['','2×4','2×6','2×8']
  let html='<h2>'+esc(m?m.kind+' · '+s.name:s.name)+'</h2><div class="quantity">'+metrics(s).label+'</div>'
  if(!custom(s.kind)&&!totals[sel]?.published){
   const count=k=>s.marks.filter(x=>x.kind===k).length
-  html+='<div class="openingActions"><strong>Placed · '+count('Door')+' doors · '+count('Window')+' windows</strong><div><button data-edit="Door">+ Add door</button> <button data-edit="Window">+ Add window</button></div><small id="openingHelp"></small></div>'
+  const length=s.marks.filter(x=>x.kind==='Closet').reduce((v,x)=>v+Number(x.w)/12,0)
+  html+='<div class="openingActions"><strong>Electrical &amp; closets</strong><div><button data-edit="Light">+ Light / fan</button><button data-edit="Switch">+ Switch</button><button data-edit="Receptacle">+ Receptacle</button><button data-edit="Closet">Trace closet</button></div><small>'+count('Light')+' lights/fans · '+count('Switch')+' switch locations · '+count('Receptacle')+' receptacles · '+length.toFixed(2)+' LF closet</small><small id="openingHelp"></small></div>'
+  html+='<div class="openingActions"><strong>Placed · '+count('Door')+' doors · '+count('Window')+' windows</strong><div><button data-edit="Door">+ Add door</button> <button data-edit="Window">+ Add window</button></div></div>'
  }
  if(m){
   if(['Door','Window'].includes(m.kind)&&!totals[sel]?.published)html+='<button data-edit="Width">Measure width on plan</button>'
-  html+='<button data-select="'+s.id+'">← Room settings</button>'+field('type','Configuration',types[m.kind])+field('w','Width · in')+field('h',m.kind==='Closet'?'Depth · in':'Height · in')
+  html+='<button data-select="'+s.id+'">← Room settings</button>'+field('type','Configuration',types[m.kind])
+  if(m.kind==='Switch')html+=field('dimmer',m.type==='Double'?'First control · dimmer':'Dimmer','check')+(m.type==='Double'?field('secondDimmer','Second control · dimmer','check'):'')
+  if(!electrical(m.kind))html+=(m.ends?'<strong>'+Number(m.w/12).toFixed(2)+' LF · drag endpoints to resize</strong>':field('w','Width · in'))+field('h',m.kind==='Closet'?'Depth · in':'Height · in')
   if(['Door','Closet'].includes(m.kind))html+=field('frame','Framing',framing)
   if(m.kind==='Door'||m.kind==='Window')html+=field('link',m.kind==='Door'?'Shared opening ID':'Window ID','text')
  }else{
@@ -560,10 +603,11 @@ function panel(){
    if(!s.marks.some(x=>x.kind==='Door'))html+=field('noDoor','No entry door','check')+(s.noDoor?'':field('frame','Entry framing',framing))
    if(!s.marks.some(x=>x.kind==='Closet'))html+=field('noCloset','No closet','check')
   }else{
-   html+='<details><summary>Additional measurements</summary>'+Object.entries(cfg.measures).filter(([k])=>!['area','perimeter','length','width','height','doors','windows','shelves','openings','trim_gap'].includes(k)).map(([k,v])=>field(k,v,null,s.inputs).replace('data-field','data-measure')).join('')+'</details>'+field('shower','Shower',['None','Tiled','Acrylic'])+field('heated','Heated floor','check')
+   html+='<details><summary>Additional measurements</summary>'+Object.entries(cfg.measures).filter(([k])=>!measured.has(k)&&!['area','perimeter','length','width','height','doors','windows','shelves','openings','trim_gap'].includes(k)).map(([k,v])=>field(k,v,null,s.inputs).replace('data-field','data-measure')).join('')+'</details>'+field('shower','Shower',['None','Tiled','Acrylic'])+field('heated','Heated floor','check')
   }
   if(s.kind!=='Bedroom')html+=field('notes','Scope notes','text')
-  html+=s.marks.map((x,i)=>'<button data-marker="'+i+'">'+esc(x.kind)+' '+(i+1)+' · '+esc(x.type)+(['Door','Window'].includes(x.kind)?' · '+esc(x.w)+'″ × '+esc(x.h)+'″':'')+'</button>').join('')
+  if(s.marks.some(x=>electrical(x.kind)))html+='<small>Placed counts replace matching defaults. S = standard, D = dimmer, R = receptacle, L = light, P = pot light, F = fan, FL = fan with light.</small>'
+  html+=s.marks.map((x,i)=>'<button data-marker="'+i+'">'+esc(x.kind)+' '+(i+1)+' · '+esc(x.type)+(electrical(x.kind)?' · '+symbol(x):x.kind==='Closet'?' · '+(x.w/12).toFixed(2)+' LF':'')+(['Door','Window'].includes(x.kind)?' · '+esc(x.w)+'″ × '+esc(x.h)+'″':'')+'</button>').join('')
  }
  html+='<button id="delete">Remove '+(m?'component':'trace')+'</button><div id="details" class="stack"></div>'
  el.innerHTML=html
@@ -576,7 +620,8 @@ function panel(){
   const k=input.dataset.field||input.dataset.measure,obj=input.dataset.measure?s.inputs:a
   remember();obj[k]=input.type==='checkbox'?input.checked:input.value
   if(k==='kind'&&s.name.startsWith('Bedroom #'))s.name=s.kind+' #'+geom.shapes.filter(o=>o.kind===s.kind).length
-  changed(k==='kind'||k==='noDoor')
+  if(k==='type'&&obj.kind==='Switch'&&obj.type==='Single')delete obj.secondDimmer
+  changed(k==='kind'||k==='noDoor'||k==='type')
  })
  $('delete').onclick=()=>{
   if(!m&&sheet.links[s.id])return tell('Remove the linked draft from Project builder first. Published rooms are locked.',true)

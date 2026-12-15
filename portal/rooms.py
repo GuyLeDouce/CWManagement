@@ -24,6 +24,9 @@ MEASURES={"length":"Length · ft","width":"Width · ft","height":"Wall height ·
           "counter":"Countertop · SF","cabinets":"Cabinets · LF","sinks":"Sinks","vanity":"Vanity · LF",
           "backsplash":"Backsplash · SF","shower_area":"Shower tile · SF","heated_area":"Heated floor · SF",
           "tubs":"Tubs","treads":"Stair treads","rail":"Railing · LF","wall":"Net wall override · SF","waste":"Floor waste · %"}
+MEASURES.update(fans="Ceiling fans",combos="Fans with light",dimmers="Dimmers (included in switches)")
+PLAN_PARTS={"Ceiling fan":"fans","Ceiling fan with light":"combos","Fan installation":"fans",
+            "Dimmer switches":"dimmers"}
 FINISHES=["Flooring","Wall paint","Ceiling finish","Baseboard","Door hardware","Cabinetry","Plumbing fixtures","Lighting"]
 # Name, trade, unit, quantity expression, selection, finish standard
 DEFS=[
@@ -72,10 +75,16 @@ def defaults():
         elif name=="Custom room":
             items=[]
         recipes[name]=items
+    for name,key in PLAN_PARTS.items():
+        parts[name]=dict(trade="Electrical",unit="EA",expr="[fans]+[combos]" if name=="Fan installation" else "["+key+"]",
+            selection=name.startswith("Ceiling"),finish="",body="",ref="",rate="")
     return dict(parts=parts,recipes=recipes)
 
 def library(db):
-    return source(db,"room_library") or defaults()
+    lib=source(db,"room_library") or defaults()
+    base=defaults()
+    for name in PLAN_PARTS:lib["parts"].setdefault(name,base["parts"][name])
+    return lib
 
 def get(db,pid):
     return source(db,"rooms."+pid) or dict(rooms={},standards={},plans={})
@@ -104,12 +113,19 @@ def label(room):
 def measurements(room):
     raw=room["inputs"]
     values={k:raw.get(k,"") for k in MEASURES}
-    for k in ("openings","trim_gap","waste"):
+    for k in ("openings","trim_gap","waste","fans","combos","dimmers"):
         values[k]=values[k] or "0"
     for k,expr in [("area","[length]*[width]"),("perimeter","2*([length]+[width])"),("ceiling","[area]"),
                    ("wall","[perimeter]*[height]-[openings]"),("trim","[perimeter]-[trim_gap]")]:
         values[k]=values.get(k) or quantity(expr,values)
+    if Decimal(values["dimmers"])>Decimal(values["switches"] or "0"):
+        raise ValueError("Dimmer count cannot exceed total switch controls.")
     return values
+
+def component_qty(name,part,values):
+    if name=="Switches" and values.get("switches") and Decimal(values.get("dimmers") or "0"):
+        values=dict(values,switches=str(Decimal(values["switches"])-Decimal(values["dimmers"])))
+    return quantity(part["expr"],values)
 
 GRID=("length","width","height","area","openings","trim_gap","fixtures","doors","windows","waste")
 
@@ -147,7 +163,11 @@ def active(room):
         hidden.update(["Shower controls","Shower installation"])
     if not room["heated"]:
         hidden.add("Heated floor")
-    return [p for p in room["parts"] if p not in hidden]
+    parts=list(room["parts"])
+    for name,k in PLAN_PARTS.items():
+        if Decimal(room["inputs"].get(k) or "0") or (name=="Fan installation" and Decimal(room["inputs"].get("combos") or "0")):
+            parts.append(name)
+    return list(dict.fromkeys(p for p in parts if p not in hidden))
 
 def finish(state,room,k):
     return room["overrides"].get(k) or state["standards"].get(room["floor"],{}).get(k) or state["standards"].get("All",{}).get(k,"")
@@ -212,7 +232,7 @@ def plan(state,rid,lib,defaults,catalog,rows):
             continue
         part=old["data"]["recipe"] if old else lib["parts"][name]
         line=old["data"]["lines"][0].copy() if old and old["data"]["lines"] else create_line(name,part,catalog)
-        qty=quantity(part["expr"],values)
+        qty=component_qty(name,part,values)
         manual=bool(old and (len(old["data"]["lines"])!=1 or line.get("formula") or line["quantity"]!=old["data"].get("room_qty") or line.get("quote_id")))
         if manual:
             changes.append(dict(name=name,action="Override",old=old,spec=spec))

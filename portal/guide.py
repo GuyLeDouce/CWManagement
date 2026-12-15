@@ -189,6 +189,7 @@ def evaluate(d,config,defaults,items,shared):
         if cover in ('Supplier','Cedar Winds'):
             allowance('Window covering · '+cover,trade='Coverings')
             if cover=='Cedar Winds':labour('Covering installation',1.5)
+    traced=d.get('electrical',{})
     part='Closets'
     if not answers.get(part) or not group(part).get('type'):errors.append('Confirm the closet configuration, including no closet.')
     for a in answers.get(part,[]):
@@ -215,36 +216,47 @@ def evaluate(d,config,defaults,items,shared):
             add('Shelf and rod brackets',ceil(w*12/32)-1)
             add('Matching trim cleats',w+num(a.get('shelf'),12)/6,'LF')
             labour('Closet installation',1+.2*w)
-        allowance('Closet light',trade='Electrical')
-        sub(a.get('control','Wall switch'),trade='Electrical')
+        if 'fixtures' not in traced:allowance('Closet light',trade='Electrical')
+        if 'switches' not in traced:sub(a.get('control','Wall switch'),trade='Electrical')
         if a.get('notes'):allowance('Closet customization',trade='Millwork',body=a['notes'])
     part='Electrical'
     e=group(part)
     runs=[num(v.strip()) for v in e.get('runs','').split(',') if v.strip()]
     outlets=num(e.get('outlets'),max(2,sum(ceil(x/11.81) for x in runs) if runs else ceil(max(0,perimeter-gap)/11.81)))
-    flags.append('Confirm receptacle locations and count with the electrical contractor. Two bedside outlets included.')
-    sub('White Decora duplex',max(0,outlets-num(e.get('usb')))+num(e.get('more')))
-    sub('USB-C duplex',num(e.get('usb')))
+    if 'outlets' in traced:
+        outlets=traced['outlets']
+        flags.append('Receptacle total follows the drawing. Confirm all locations.')
+    else:flags.append('Confirm receptacle locations and count with the electrical contractor. Two bedside outlets included.')
+    usb=min(outlets,num(e.get('usb'))) if 'outlets' in traced else num(e.get('usb'))
+    sub('White Decora duplex',max(0,outlets-usb)+(0 if 'outlets' in traced else num(e.get('more'))))
+    sub('USB-C duplex',usb)
     sub('Smoke and CO alarm')
-    sub('Fan-rated box and control wiring')
-    if not e.get('fan') or e.get('both'):
-        allowance('Ceiling fixture',price=250)
-        sub('Fixture installation')
-        sub(e.get('switch','White Decora single pole'))
-    if e.get('fan'):
-        allowance('Ceiling fan',price=500)
-        sub('Fan installation · '+style+(' high' if height>9 else ''),body=e.get('controls') or 'Manufacturer controls')
+    fans=traced.get('fans',0)+traced.get('combos',0)
+    lighting=any(k in traced for k in ('fixtures','fans','combos'))
+    sub('Fan-rated box and control wiring',max(1,fans))
+    fixtures=traced.get('fixtures',0) if lighting else int(not e.get('fan') or bool(e.get('both')))
+    if fixtures:
+        allowance('Ceiling fixture',fixtures,price=250)
+        sub('Fixture installation',fixtures)
+        if 'switches' not in traced:sub(e.get('switch','White Decora single pole'))
+    if fans or (not lighting and e.get('fan')):
+        allowance('Ceiling fan',traced.get('fans',0) if lighting else 1,price=500)
+        if traced.get('combos'):allowance('Ceiling fan with light',traced['combos'],price=500)
+        sub('Fan installation · '+style+(' high' if height>9 else ''),fans or 1,body=e.get('controls') or 'Manufacturer controls')
     pots=0
-    if e.get('pots'):
-        pots=num(e.get('count'),2*ceil(area/(2*max(1,num(p.get('density'),30)))))
+    if 'pots' in traced or e.get('pots'):
+        pots=traced.get('pots',num(e.get('count'),2*ceil(area/(2*max(1,num(p.get('density'),30))))))
         sub(e.get('light') or ('LED gimbal' if pitch else '4 in white slim LED'),pots)
-        sub(e.get('dimmer') or 'Decora dimmer')
+        if 'switches' not in traced:sub(e.get('dimmer') or 'Decora dimmer')
+    if 'switches' in traced:
+        sub('White Decora single pole',traced['switches']-traced['dimmers'])
+        sub('Decora dimmer',traced['dimmers'])
     if e.get('sconce'):
         n=num(e.get('number'),2)
         allowance('Bedside sconce',n,price=250)
         sub('Sconce installation',n)
         ctrl=e.get('scontrol','Individual switches')
-        if ctrl!='Integrated':sub(ctrl,1 if ctrl=='Shared switch' else n)
+        if 'switches' not in traced and ctrl!='Integrated':sub(ctrl,1 if ctrl=='Shared switch' else n)
     if e.get('tv'):
         for k in ('Elevated outlet','CAT6','TV blocking','Conduit','Coax','Media box','Bracket','TV installation'):
             if e.get(k,k in ('Elevated outlet','CAT6','TV blocking','Conduit')):sub(k)
@@ -347,7 +359,7 @@ def evaluate(d,config,defaults,items,shared):
             add((c.get('grid') or 'White')+' '+title,ceil(n*(1+num(c.get('gw'),15)/100)))
         labour('Grid installation',3+.1*sf)
         labour('Tile installation',.075*sf)
-        labour('Fixture cutouts',.25*num(c.get('holes'),pots+1))
+        labour('Fixture cutouts',.25*num(c.get('holes'),pots+(fixtures+fans if lighting else 1)))
     elif finish=='Custom':allowance('Custom ceiling',sf,'SF',body=c.get('notes',''))
     if c.get('beams'):
         lf=num(c.get('amount'),1)*num(c.get('beam'))

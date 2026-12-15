@@ -38,7 +38,7 @@
 </dialog>
 <div class="tools">
 <button class="btn" id="scan">Scan rooms</button>
-{% for k in ['Select','Pan','Scale','Room','Detect','Wall','Area','Length','Door','Window','Closet','Feature wall','Width'] %}<button data-tool="{{ k }}">{{ k }}</button>{% endfor %}
+{% for k in ['Select','Pan','Scale','Room','Detect','Wall','Area','Length','Door','Window','Light','Switch','Receptacle','Closet','Feature wall','Width'] %}<button data-tool="{{ k }}">{{ {"Light":"Light / fan","Closet":"Closet length"}.get(k,k) }}</button>{% endfor %}
 </div>
 <div id="work">
 <div id="viewport"><canvas id="plan" tabindex="0" aria-label="Trace drawing"></canvas><div id="zoom"><button id="minus">−</button><button id="fit">Fit</button><button id="plus">+</button></div></div>

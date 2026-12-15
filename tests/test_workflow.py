@@ -202,6 +202,45 @@ class PortalWorkflow(unittest.TestCase):
         geom['shapes']=[]
         trace('save',422)
 
+    def test_traced_devices_and_closets(self):
+        from portal import tracing,guide,rooms
+        lib=rooms.defaults()
+        sid=uid()
+        for kind in ('Bedroom','Recreation room'):
+            marks=[dict(kind='Light',type=t,at=[100,150]) for t in ['Ceiling light','Fan with light','Pot light']]
+            marks.extend([dict(kind='Switch',type='Double',secondDimmer=True,at=[5,150]),
+                          dict(kind='Switch',type='Single',dimmer=True,at=[5,190]),
+                          dict(kind='Receptacle',type='Duplex',at=[500,50]),
+                          dict(kind='Closet',type='Reach-in',frame='2×4',ends=[[0,0],[600,0]],at=[300,0],h=24)])
+            obj=dict(id=uid(),name='Space',kind=kind,points=[[0,0],[1200,0],[1200,1000],[0,1000]],
+                     inputs=dict(doors='0',windows='0'),marks=marks,noDoor=True)
+            geom=dict(height=9,scale=dict(points=[[0,0],[1200,0]],feet=12),shapes=[obj])
+            state=dict(rooms={},standards={},drawings={sid:dict(geom=geom,width=1200,height=1000,links={},floor='Main floor')})
+            tracing.connect(state,sid,geom,lib)
+            builder,links=tracing.project(state,sid,geom,lib)
+            rid=links[obj['id']]
+            inputs=state['rooms'][rid]['inputs']
+            self.assertEqual([inputs[k] for k in ('fixtures','combos','pots','switches','dimmers','outlets','shelves')],['1','1','1','3','2','1','6.0'])
+            results=guide.previews(builder,dict(**lib,pricing='Markup',rate=1000),[])[rid]
+            lines={line['name']:line['qty'] for line in results['lines']}
+            self.assertEqual(lines['Ceiling fan with light'],1)
+            if kind=='Bedroom':
+                self.assertEqual(lines['Decora dimmer'],2)
+                self.assertEqual(lines['White Decora single pole'],1)
+                self.assertEqual(lines['White Decora duplex'],1)
+                self.assertEqual(lines['White steel rod'],6)
+            else:
+                self.assertEqual(lines['Switches'],1)
+                self.assertEqual(lines['Dimmer switches'],2)
+                self.assertEqual(lines['Receptacles'],1)
+                self.assertEqual(lines['Closet shelving'],6)
+            geom['scale']['feet']=16
+            tracing.connect(state,sid,geom,lib)
+            self.assertEqual(state['rooms'][rid]['inputs']['shelves'],'8.0')
+            obj['marks']=[]
+            tracing.connect(state,sid,geom,lib)
+            self.assertNotIn('dimmers',state['rooms'][rid]['inputs'])
+
     def test_plan_generic_scope(self):
         from portal import tracing,rooms,guide
         sid=uid()

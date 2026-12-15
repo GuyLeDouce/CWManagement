@@ -59,6 +59,23 @@ def measure(obj,s,scale):
     if obj['kind']=='Roof plane':area*=math.hypot(1,guide.num(obj.get('pitch'))/12)
     return round(area,3),round(positive(perimeter),3)
 
+ELECTRICAL={'Light':('Ceiling light','Pot light','Ceiling fan','Fan with light'),
+            'Switch':('Single','Double'),'Receptacle':('Duplex',)}
+
+def electrical_counts(marks):
+    counts={}
+    for m in marks:
+        kind=m['kind']
+        if kind=='Light':
+            k={'Ceiling light':'fixtures','Pot light':'pots','Ceiling fan':'fans','Fan with light':'combos'}[m['type']]
+            counts[k]=counts.get(k,0)+1
+        elif kind=='Switch':
+            double=m['type']=='Double'
+            counts['switches']=counts.get('switches',0)+1+double
+            counts['dimmers']=counts.get('dimmers',0)+bool(m.get('dimmer'))+bool(double and m.get('secondDimmer'))
+        elif kind=='Receptacle':counts['outlets']=counts.get('outlets',0)+1
+    return counts
+
 def validate(sheet,geom,lib):
     if not isinstance(geom,dict) or len(geom.get('shapes',[]))>150:raise ValueError('Limit each sheet to 150 shapes.')
     cal=geom.get('scale')
@@ -80,9 +97,17 @@ def validate(sheet,geom,lib):
         if obj.get('unit','SF') not in ('LF','EA','SF'):raise ValueError('Choose a unit.')
         if obj['kind'] in EXTRA and obj.get('marks'):raise ValueError('Place openings in a room.')
         if obj.get('frame','') not in ('','2×4','2×6','2×8'):raise ValueError('Check framing.')
-        if len(obj.get('marks',[]))>60:raise ValueError('Limit each room to 60 components.')
+        if len(obj.get('marks',[]))>180:raise ValueError('Limit each room to 180 components.')
         for m in obj.get('marks',[]):
             point(m['at'],sheet)
+            if m['kind'] in ELECTRICAL:
+                if m['type'] not in ELECTRICAL[m['kind']] or any(type(m.get(k,False)) is not bool for k in ('dimmer','secondDimmer')):
+                    raise ValueError('Check electrical symbol settings.')
+                continue
+            if m['kind']=='Closet' and 'ends' in m:
+                a,b=[point(p,sheet) for p in m['ends']]
+                m['w']=round(math.dist(a,b)*factor*12,4)
+                m['at']=[(x+y)/2 for x,y in zip(a,b)]
             if m['kind'] not in ('Door','Window','Closet','Feature wall'):raise ValueError('Unknown component.')
             positive(m['w'],2000)
             positive(m['h'],2000)
@@ -104,6 +129,7 @@ def draft_for(sheet,geom,obj,scale,prior,lib):
     r.update(name=obj['name'].strip(),floor=sheet['floor'],height=textnum(height),
              area=textnum(area),perimeter=textnum(perim))
     marks=obj.get('marks',[])
+    d['electrical']=electrical_counts(marks)
     def vals(k):return [m for m in marks if m['kind']==k]
     if kind=='Bedroom':
         if not prior:
@@ -131,6 +157,7 @@ def draft_for(sheet,geom,obj,scale,prior,lib):
             shelves=textnum(sum(float(m['w'])/12 for m in vals('Closet'))))
         for k,v in obj.get('inputs',{}).items():
             if k in rooms.MEASURES and k not in inputs and v!='': inputs[k]=textnum(guide.num(v))
+        inputs.update({k:str(v) for k,v in d['electrical'].items()})
         d['takeoff']=dict(kind=kind,inputs=inputs,marks=marks,notes=obj.get('notes','')[:360],
             selection=bool(obj.get('selection')),trade=obj.get('trade','')[:60],unit=obj.get('unit','SF'),
             shower=obj.get('shower','None'),heated=bool(obj.get('heated')))
@@ -196,7 +223,7 @@ def template_lines(d,defaults,add,errors,flags):
     values=rooms.measurements(temp)
     for name in rooms.active(temp):
         part=defaults['parts'][name]
-        qty=quantity(part['expr'],values)
+        qty=rooms.component_qty(name,part,values)
         if qty=='':errors.append('Enter measurements for '+name+' in Plan takeoff, or set unused counts to zero.');continue
         finish=part.get('finish')
         standards=defaults.get('standards',{})
@@ -213,7 +240,7 @@ def placements(state):
             for obj in s['geom']['shapes'] if (rid:=s.get('spaces',{}).get(obj['id']))}
 
 def locked_inputs(obj):
-    keys={'area','perimeter'}
+    keys={'area','perimeter'}|set(electrical_counts(obj['marks']))
     for m in obj['marks']:
         keys.update({'Door':{'doors','trim_gap','openings'},'Window':{'windows','openings'},
                      'Closet':{'shelves'}}.get(m['kind'],set()))
@@ -281,6 +308,14 @@ def connect(state,sid,geom,lib,legacy=False):
             inputs['openings']=textnum(sum(float(m['w'])*float(m['h'])/144 for m in marks if m['kind'] in ('Door','Window')))
         if 'trim_gap' in locked_inputs(obj):inputs['trim_gap']=textnum(sum(float(m['w'])/12 for m in marks if m['kind']=='Door'))
         if 'shelves' in locked_inputs(obj):inputs['shelves']=textnum(sum(float(m['w'])/12 for m in marks if m['kind']=='Closet'))
+        inputs.update({k:str(v) for k,v in electrical_counts(marks).items()})
+        rooms.measurements(dict(inputs=inputs))
         if obj.get('shower','None') not in ('None','Tiled','Acrylic'):raise ValueError('Choose a shower system.')
+        if obj['kind']!='Bedroom':
+            auto={'fixtures':['Light fixtures','Light installation'],'pots':['Pot lights'],'switches':['Switches'],
+                  'outlets':['Receptacles'],'shelves':['Closet shelving']}
+            r['parts']=[p for p in r['parts'] if p not in r.get('traceParts',[])]
+            r['traceParts']=[p for k in sorted(locked_inputs(obj)) for p in auto.get(k,[]) if p in lib['parts'] and p not in r['parts']]
+            r['parts']+=sorted(r['traceParts'])
         r.update(name=name,inputs=inputs,heated=bool(obj.get('heated')),shower=obj.get('shower','None'))
     sheet['spaces']=mapping

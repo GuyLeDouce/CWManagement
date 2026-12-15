@@ -47,7 +47,7 @@
 {% if rid in placed %}{% set sid,obj=placed[rid] %}
 <section class="card rollup"><div class="card-head"><h2>{{ state.drawings[sid].name }} · {{ values.area }} SF · {{ values.perimeter }} LF</h2><a class="btn secondary" href="{{ url_for('plan_takeoff',pid=project.id,room=rid) }}">View on plan →</a></div>
 <p>{{ 'Published · locked' if rid in protected else 'Edit the outline and placed components in Plan takeoff. Area, perimeter and marked opening quantities follow the drawing.' }}</p>
-{% for m in obj.marks %}<div>{{ m.kind }} · {{ m.type }} · {{ m.w }}″ × {{ m.h }}″</div>{% endfor %}
+{% for m in obj.marks %}<div>{{ m.kind }} · {{ m.type }}{% if m.kind=='Switch' %} · {{ 'Dimmer' if m.dimmer else 'Standard' }}{% if m.type=='Double' %} / {{ 'Dimmer' if m.secondDimmer else 'Standard' }}{% endif %}{% elif m.kind=='Closet' %} · {{ (m.w|float/12)|round(2) }} LF{% elif m.w is defined %} · {{ m.w }}″ × {{ m.h }}″{% endif %}</div>{% endfor %}
 {% if obj.notes %}<p>{{ obj.notes }}</p>{% endif %}</section>{% endif %}
 {% if rid not in protected %}<section class="card rollup"><form method="post" class="stack">{{ action('parameters') }}
 <div class="pair"><label>Room name<input required name="name" value="{{ room.name }}"></label><label>Template<input disabled value="{{ room.kind }}"></label></div>
