@@ -72,8 +72,11 @@ function review(v){
  if(!sets.has(key))sets.set(key,[])
  sets.get(key).push([l,i])
  })
- return '<p>'+esc(v.hvac)+'</p>'+[...v.errors,...v.flags].map(note).join('')+'<div class="steps">'+['component','trade','code','category'].map(x=>btn('sort/'+x,x===sort?'✓ '+x:x)).join('')+'</div>'+
- [...sets].map(([k,ls])=>'<details class="unit"><summary>'+esc(k)+' · '+money(ls.reduce((n,[l])=>n+l.total,0))+'</summary>'+ls.map(([l,i])=>'<details class="unit"><summary class="'+(l.excluded?'strike':'')+'">'+esc(l.name)+' · '+l.qty+' '+l.unit+' · '+(l.price===null?'Unpriced':money(l.total))+(l.manual?' · Override':'')+(l.changed?' · Check quantity':'')+'</summary><p>'+esc(l.body)+' '+esc(l.catalog)+' · '+esc(l.trade)+' · '+(l.selection?'Selection':'Specification')+'</p>'+row('Calculated '+l.base+' '+l.unit+' × '+(l.price===null?'—':money(l.price)),btn('edit/'+i,'Adjust line'))+'</details>').join('')+'</details>').join('')+
+ const active=v.lines.filter(l=>!l.excluded)
+ const linked=active.filter(l=>l.catalog)
+ const check=linked.filter(l=>['Inferred unit','Related labour rate'].includes(l.match))
+ return '<div class="unit"><strong>Catalog coverage</strong>'+row(linked.length+' of '+active.length+' lines linked',v.missing+' unpriced')+(check.length?note(check.length+' rates need confirmation. Check inferred units and related labour rates before quoting.'):'')+'</div><p>'+esc(v.hvac)+'</p>'+[...v.errors,...v.flags].map(note).join('')+'<div class="steps">'+['component','trade','code','category','match'].map(x=>btn('sort/'+x,(x===sort?'✓ ':'')+(x==='match'?'Catalog status':x))).join('')+'</div>'+
+ [...sets].map(([k,ls])=>'<details class="unit"><summary>'+esc(k)+' · '+money(ls.reduce((n,[l])=>n+l.total,0))+'</summary>'+ls.map(([l,i])=>'<details class="unit"><summary class="'+(l.excluded?'strike':'')+'">'+esc(l.name)+' · '+l.qty+' '+l.unit+' · '+(l.price===null?'Unpriced':money(l.total))+(l.manual?' · Override':'')+(l.changed?' · Check quantity':'')+'</summary><p>'+esc(l.body)+' · '+esc(l.match)+' · '+esc(l.catalog||l.code)+' '+esc(l.context)+' · '+esc(l.trade)+' · '+(l.selection?'Selection':'Specification')+'</p>'+(l.related?note('Related item only · verify scope and units. No price applied from '+l.related):'')+row('Calculated '+l.base+' '+l.unit+' × '+(l.price===null?'—':money(l.price)),btn('edit/'+i,'Adjust line'))+'</details>').join('')+'</details>').join('')+
  '<p>Missing rates are flagged and excluded. Confirm takeoffs and pricing before issuing documents.</p>'+btn('template','Save company template')
 }
 function render(){
@@ -151,15 +154,14 @@ async function create(from={}){
 }
 function edit(l){
  const o=d.overrides[l.id]||{}, key=(l.unit==='HR'?'Labour':l.name)+'|'+l.unit
- const choices=s.catalog.filter(x=>{
- const u=x.unit.toUpperCase().replaceAll('.','').trim()
- return ({EACH:'EA',HOURS:'HR',HRS:'HR',HOUR:'HR',SQFT:'SF',LINFT:'LF'}[u]||u)===l.unit
- })
- dialog(l.name,'<label>Quantity · '+l.unit+'<input type="number" min="0" step="any" name="qty" value="'+esc(o.qty)+'" placeholder="'+l.base+'"></label><label>Unit cost · $<input type="number" min="0" step=".01" name="price" value="'+esc(o.price)+'"></label><label>Catalog item · matching units<input name="catalog" list="matches" value="'+esc(o.catalog||cfg.links?.[key])+'"></label><datalist id="matches">'+choices.map(x=>'<option value="'+esc(x.name)+'">'+(x.price===null?'Unpriced':money(x.price))+'</option>').join('')+'</datalist><label><input type="checkbox" name="link"> Apply unit cost or catalog link to all matching lines in this project · '+esc(key)+'</label><label><input type="checkbox" name="exclude" '+(l.excluded?'checked':'')+'> Exclude this line</label><label><input type="checkbox" name="reset"> Restore calculated values</label>',async f=>{
+ const choices=s.catalog.filter(x=>!x.normalized||x.normalized===l.unit).map(x=>({...x,ref:(x.normalized?'':'['+l.unit+'] ')+x.reference}))
+ const typed=o.catalog||cfg.links?.[key]||''
+ dialog(l.name,'<label>Quantity · '+l.unit+'<input type="number" min="0" step="any" name="qty" value="'+esc(o.qty)+'" placeholder="'+l.base+'"></label><label>Unit cost · $<input type="number" min="0" step=".01" name="price" value="'+esc(o.price)+'"></label><label>Catalog item · '+l.unit+' or confirm blank unit<input name="catalog" list="matches" value="'+esc(typed)+'"></label><datalist id="matches">'+choices.map(x=>'<option value="'+esc(x.ref)+'">'+(x.price===null?'Unpriced':money(x.price))+'</option>').join('')+'</datalist><label><input type="checkbox" name="link"> Apply unit cost or catalog link to all matching lines in this project · '+esc(key)+'</label><label><input type="checkbox" name="exclude" '+(l.excluded?'checked':'')+'> Exclude this line</label><label><input type="checkbox" name="reset"> Restore calculated values</label>',async f=>{
  const value=f.get('catalog')
  if(f.has('reset'))delete d.overrides[l.id]
  else{
- if(value&&!choices.some(x=>x.name===value)){alert('Choose a catalog item from the list.');return}
+ if(value&&value!==typed&&!choices.some(x=>x.ref===value)){alert('Choose a catalog item from the list.');return}
+ if(value.startsWith('['+l.unit+'] ')&&value!==typed&&!confirm('This item has no catalog unit. Confirm the price is per '+l.unit+' and covers the same scope.'))return
  if(f.has('link')){
  if(value&&f.get('price')){alert('Use a catalog link or a fixed unit cost.');return}
  ;(cfg.links??={})[key]=value

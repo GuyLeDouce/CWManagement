@@ -2380,3 +2380,26 @@ def build_guide(pid):
         except (ValueError,TypeError,AttributeError,KeyError,IndexError,ArithmeticError) as exc:
             # Abort the transaction even when publication has already begun.
             abort(422,str(exc) if isinstance(exc,ValueError) else 'Check the entered measurements and rates.')
+
+# Temporary deployment check. No project reads, cost values or writes.
+if PRODUCTION:
+    def check_guide_coverage():
+        from collections import Counter
+        with database() as db:
+            rows=source(db,'catalog')
+        sample={'Room':[dict(name='Bedroom #1',floor='Main floor',length='12',width='12',height='9')],
+                'Doors':[dict(frame='2×4')],'Closets':[dict(type='None')]}
+        def report():
+            result=guide.previews(dict(drafts={'sample':dict(order=1,answers=sample)},config={}),
+                                  dict(pricing='Markup',rate=0),rows)['sample']
+            return dict(status=dict(Counter(l['match'] for l in result['lines'])),missing=result['missing'],
+                        lines=len(result['lines']),coded=sum(bool(l['code']) for l in result['lines']))
+        baseline=report()
+        sample.update(Windows=[dict(type='Fixed',w='36',h='48')],Closets=[dict(type='Reach-in',cw='6',frame='2×4')],
+            Electrical=[dict(pots=True)],Ceiling=[dict(type='Tongue and groove',beams=True,beam='12')],
+            Sound=[dict(type='Standard',length='10')])
+        print('GuideCoverage',len(rows),baseline,report(),flush=True)
+    try:
+        check_guide_coverage()
+    except Exception:
+        print('GuideCoverage unavailable',flush=True)

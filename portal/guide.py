@@ -4,7 +4,7 @@ from decimal import Decimal
 from . import rooms, records
 from .domain import integer_money, prorate, uid, insert
 from .estimating import calculate
-from .source_data import catalog_line
+from .guide_catalog import Index, catalog
 
 STEPS=['Room','Doors','Windows','Closets','Electrical','Mechanical','Finishes','Feature walls','Ceiling','Sound','Extras']
 DOORS={'Single swing':1.5,'Double swing':4,'Pocket':6,'Sliding barn':4,'French':5}
@@ -16,13 +16,12 @@ def num(v,default=0):
     if not 0<=n<=1000000: raise ValueError('Use positive measurements up to 1,000,000.')
     return n
 
-def catalog(rows):
-    return [catalog_line(i,r) for i,r in enumerate(rows)]
-
 def evaluate(d,config,defaults,items,shared):
     answers=d['answers']
     def group(k): return answers.get(k,[{}])[0]
     r=group('Room')
+    if not isinstance(items,Index):items=Index([])
+    items.for_room(r)
     floor=r.get('floor','Main floor')
     f=config.get(floor,{})
     p=config.get('Project',{})
@@ -56,17 +55,24 @@ def evaluate(d,config,defaults,items,shared):
         original=round(q,4)
         qty=num(override.get('qty'),original)
         ref=override.get('catalog') or config.get('links',{}).get((name if unit!='HR' else 'Labour')+'|'+unit)
-        item=items.get((ref or name,unit.upper()))
+        item,code,match=items.resolve(name,unit,part,trade or part,ref)
         fallback=defaults.get('parts',{}).get(name,{})
         if not item and not ref and fallback.get('unit','').upper()==unit:
-            if fallback.get('catalog_name'):item=items.get((fallback['catalog_name'],unit))
+            if fallback.get('catalog_name'):
+                item=items.get((fallback['catalog_name'],unit))
+                if item:match='Room library'
             elif fallback.get('rate') and price is None:price=fallback['rate']
         rates=config.get('rates',{})
         if not ref and not override.get('price') and rates.get((name if unit!='HR' else 'Labour')+'|'+unit):
             item=None
+            match="Project rate"
             price=rates.get((name if unit!='HR' else 'Labour')+'|'+unit) or price
         cents=item['price'] if item else (integer_money(price) if price is not None and not ref else None)
-        if override.get('price','')!='': cents=integer_money(override['price'])
+        if override.get('price','')!='':
+            cents=integer_money(override['price'])
+            match='Override'
+        elif price is not None and not item and not ref and match!='Project rate':match='Allowance'
+        if item and (item['price'] is None or item['price']<=0):cents=None
         if cents is not None and cents<0: raise ValueError('Rates must be positive.')
         excluded=bool(override.get('exclude'))
         total=integer_money(Decimal(str(qty))*Decimal(cents or 0)/100) if not excluded else 0
@@ -74,7 +80,9 @@ def evaluate(d,config,defaults,items,shared):
         calculate(data)
         lines.append(dict(id=ident,name=name,component=part,trade=trade or part,unit=unit,qty=qty,base=original,
             price=cents,total=total,sell=data['sell'],type=typ,selection=selection,body=body,excluded=excluded,
-            code=item['code'] if item else '',catalog=item['name'] if item else '',catalog_id=item['catalog_id'] if item else '',
+            code=item['code'] if item else code,catalog=item['name'] if item else '',match=match,
+            related='' if item else items.related(name,part,trade,unit),context=item['context'] if item else '',vendor=item['vendor'] if item else '',tags=item['tags'] if item else '',
+            cost_type=item['cost_type'] if item else '',catalog_id=item['catalog_id'] if item else '',
             manual=bool(override),changed=bool(override and override.get('base')!=original)))
     def labour(name,h,trade='Carpentry'): add(name,h,'HR',trade=trade,typ='Labour')
     def sub(name,q=1,unit='EA',price=None,trade=None,selection=False,body=''):
@@ -145,6 +153,7 @@ def evaluate(d,config,defaults,items,shared):
         else: allowance(mat+' '+t+' window allowance',sf,'SF',trade='Windows',body=label+' · '+desc)
         hrs=next((v for limit,v in [(6,2),(12,2.75),(20,4.25),(30,5.5),(40,8.5)] if sf<=limit),0)
         if not hrs and not a.get('hours'):errors.append('Review installation hours above 40 SF.')
+        items.window=(sf,special)
         labour('Window installation',num(a.get('hours'),hrs*(1.25 if floor=='Upper floor' else 1)*(1.5 if special or t=='Combination' else 1)))
         for title,n in [('Flashing tape',(2*h+w)*1.15),('Stretch sill membrane',(w+1)*1.1),('Low expansion foam',lf),('Exterior sealant',lf),('Interior airtight tape',lf)]:
             add(title,n,'LF')
@@ -175,8 +184,13 @@ def evaluate(d,config,defaults,items,shared):
         door(a,True)
         if a.get('organizer'):sub('Closet organizer',w,'LF',200,'Millwork',True)
         else:
-            add('White melamine shelf',w,'LF',body='¾ in × '+str(a.get('shelf') or 12)+' in')
-            add('White steel rod',w,'LF')
+            if (num(a.get('shelf'),12)==12 and items.resolve('Shelf and rod','LF',part,part,None)[0]
+                    and not any('melamine shelf' in k or 'White steel rod' in k for k in d.get('overrides',{}))
+                    and not any(k in config.get(t,{}) for t in ('links','rates') for k in ('White melamine shelf|LF','White steel rod|LF'))):
+                add('Shelf and rod',w,'LF',body='¾ × 12 in white melamine shelf and white painted steel rod')
+            else:
+                add('White melamine shelf',w,'LF',body='¾ in × '+str(a.get('shelf') or 12)+' in')
+                add('White steel rod',w,'LF')
             add('Shelf and rod brackets',ceil(w*12/32)-1)
             add('Matching trim cleats',w+num(a.get('shelf'),12)/6,'LF')
             labour('Closet installation',1+.2*w)
@@ -268,7 +282,16 @@ def evaluate(d,config,defaults,items,shared):
     allowance(u.get('flooring') or f.get('flooring') or 'Floor covering',floor_sf*(1+num(u.get('waste'))/100),'SF',trade='Flooring')
     sub('Floor installation',floor_sf,'SF',trade='Flooring')
     add(u.get('base') or f.get('base') or 'Baseboard',max(0,perimeter-gap+closet_trim),'LF',trade='Trim')
-    sub('Wall drywall',max(0,wall-removed-enhanced-(0 if u.get('gross') else opening)),'SF',trade='Drywall')
+    def board(name,sf):
+        # Keep existing complete subcontract rates intact. Split only where
+        # the catalog explicitly identifies install/tape/sand separately.
+        ref=items.resolve(name,'SF',part,'Drywall',None)[0]
+        if sf>0 and ref and 'install, tape and sand' in ref['description'].lower():
+            add(name.split()[0]+' drywall material',sf,'SF',trade='Drywall')
+            sub(name,sf,'SF',trade='Drywall',body='Installation, tape and sanding only')
+            flags.append('Verify compound, edge trim and fasteners once in the project drywall bid.')
+        else:sub(name,sf,'SF',trade='Drywall')
+    board('Wall drywall',max(0,wall-removed-enhanced-(0 if u.get('gross') else opening)))
     sub(u.get('paint') or f.get('paint') or 'Wall painting',max(0,wall-feature-(0 if u.get('grosspaint') else opening)),'SF',trade='Painting',selection=True)
     part='Ceiling'
     c=group(part)
@@ -276,7 +299,7 @@ def evaluate(d,config,defaults,items,shared):
     sf=num(c.get('partial'),ceiling)
     if sf>ceiling+.001:errors.append('Partial ceiling exceeds the room ceiling.')
     drywall=max(0,ceiling-overhead)+closet_area-(0 if finish=='Painted drywall' else sf)
-    sub('Ceiling drywall '+(c.get('thickness') or '½ in')+' Level 4',drywall,'SF',trade='Drywall')
+    board('Ceiling drywall '+(c.get('thickness') or '½ in')+' Level 4',drywall)
     sub('Ceiling painting',ceiling+closet_area-(0 if finish=='Painted drywall' else sf),'SF',trade='Painting',body=(c.get('paint') or 'Flat white')+' · primer and two finish coats')
     high=num(c.get('peak'),height)
     if high>20 and not c.get('rise'):errors.append('Review height adjustment above 20 ft.')
@@ -342,20 +365,7 @@ def evaluate(d,config,defaults,items,shared):
                 tax=prorate(sell,tax),missing=missing,pricing=pricing,rate=rate,hvac=hvac,area=area,perimeter=perimeter,height=height,ceiling=ceiling)
 
 def previews(builder,defaults,rows):
-    items={}
-    aliases={}
-    import re
-    for x in catalog(rows):
-        unit=x['unit'].upper().replace('.','').strip()
-        unit={'EACH':'EA','HOURS':'HR','HRS':'HR','HOUR':'HR','SQFT':'SF','LINFT':'LF'}.get(unit,unit)
-        name=x['name']
-        items[name,unit]=x
-        desc=re.sub(r'^[0-9][0-9. -]* - ','',name).strip().casefold()
-        aliases[desc,unit]=x if (desc,unit) not in aliases else None
-    class Lookup(dict):
-        def get(self,key,default=None):
-            return super().get(key) or aliases.get((key[0].casefold(),key[1]))
-    items=Lookup(items)
+    items=Index(rows)
     seen=set()
     def unique(kind,key):
         token=(kind,key.strip().casefold())
@@ -393,7 +403,8 @@ def publish(db,pid,user,state,builder,results):
         changes=[]
         for x in result['lines']:
             if x['excluded'] or not x['qty']:continue
-            line=dict(name=x['catalog'] or x['name'],unit=x['unit'],price=x['price'],quantity=str(x['qty']),total=x['total'],cost_type=x['type'],code=x['code'],catalog_id=x['catalog_id'])
+            line=dict(name=x['catalog'] or x['name'],unit=x['unit'],price=x['price'],quantity=str(x['qty']),total=x['total'],cost_type=x['cost_type'] or x['type'],code=x['code'],catalog_id=x['catalog_id'],
+                      vendor=x['vendor'],tags=x['tags'],match=x['match'],review=x['match']+' · verify '+x['unit'] if x['match'] in ('Inferred unit','Related labour rate') else '')
             common=dict(lines=[line],room=label,room_id=rid,category=x['trade'],space='build',layout_row='source-guide-'+rid+'/'+records.version(x['id'])[:24])
             data=dict(**common,pricing=result['pricing'],rate=result['rate'])
             calculate(data)
