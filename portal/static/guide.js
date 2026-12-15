@@ -167,7 +167,7 @@ function edit(l){
  ;(cfg.links??={})[key]=value
  ;(cfg.rates??={})[key]=f.get('price')
  }
- d.overrides[l.id]={price:f.has('link')?'':f.get('price'),qty:f.get('qty'),catalog:f.has('link')?'':value,exclude:f.has('exclude'),base:l.base}
+ d.overrides[l.id]={unit:l.unit,price:f.has('link')?'':f.get('price'),qty:f.get('qty'),catalog:f.has('link')?'':value,exclude:f.has('exclude'),base:l.base}
  }
  dirty=true;await save();render()
  })

@@ -2392,15 +2392,8 @@ if PRODUCTION:
         def report():
             result=guide.previews(dict(drafts={'sample':dict(order=1,answers=sample)},config={}),
                                   dict(pricing='Markup',rate=0),rows)['sample']
-            from .guide_catalog import rule, Index
-            idx=Index(rows)
-            for line in result['lines']:
-                if line['match']!='Check unit or price': continue
-                m=rule(line['name'],line['component'],line['trade'],'Main',1,(12,False))
-                if m: print('GuideUnits',line['name'],[(x['normalized'],x['pending'],bool(x['price'])) for x in idx.by_code[m[0],m[1].lower()]][:3],flush=True)
             return dict(status=dict(Counter(l['match'] for l in result['lines'])),missing=result['missing'],
                         lines=len(result['lines']),coded=sum(bool(l['code']) for l in result['lines']))
-        print('GuideUnits',[(i,x['normalized'],x['pending'],bool(x['price'])) for i,x in enumerate(guide.catalog(rows)) if i in (589,590,591,592,588,1112,1109,1106,1110,1115,1117,567,573,581,587,1118)],flush=True)
         baseline=report()
         sample.update(Windows=[dict(type='Fixed',w='36',h='48')],Closets=[dict(type='Reach-in',cw='6',frame='2×4')],
             Electrical=[dict(pots=True)],Ceiling=[dict(type='Tongue and groove',beams=True,beam='12')],

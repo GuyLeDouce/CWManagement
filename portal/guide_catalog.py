@@ -8,7 +8,10 @@ def norm(s):
 
 def unit(s):
     s=re.sub(r'[. /_-]','',s.upper().replace('²','2'))
-    return {'EACH':'EA','EACHES':'EA','UNIT':'EA','PCS':'EA','PC':'EA','PIECE':'EA','UNITS':'EA',
+    if s.startswith('PER'):s=s[3:]
+    return {'DOOR':'EA','FIXTURE':'EA','DEVICE':'EA','LIGHT':'EA','WINDOW':'EA','BOARD':'EA',
+            'SURFACESQUAREFOOT':'SF','SURFACESQFT':'SF','SQUAREFT':'SF','LINEALFOOT':'LF',
+            'EACH':'EA','EACHES':'EA','UNIT':'EA','PCS':'EA','PC':'EA','PIECE':'EA','UNITS':'EA',
             'HOURS':'HR','HRS':'HR','HOUR':'HR','H':'HR','MANHOURS':'HR',
             'SQFT':'SF','FT2':'SF','SQUAREFEET':'SF','SQUAREFOOT':'SF',
             'LINFT':'LF','LINEARFEET':'LF','LINEARFOOT':'LF','LFT':'LF','FT':'LF'}.get(s,s)
@@ -36,6 +39,7 @@ MATCH={
     'Decora dimmer':('07.9.2.2','Paradigm - Switches and dimmers, Lutron','EA'),
     'Dimmer':('07.9.2.2','Paradigm - Switches and dimmers, Lutron','EA'),
     'Individual dimmers':('07.9.2.2','Paradigm - Switches and dimmers, Lutron','EA'),
+    'Stained slab supplies':('11.0.1','Doors - Stain/Varathane Material','EA'),
     'White Decora duplex':('07.9.2.2','15A Arc Fault Recept.'+DEVICE,'EA'),
     'Elevated outlet':('07.9.2.2','15A Arc Fault Recept.'+DEVICE,'EA'),
     'Smoke and CO alarm':('07.9.2.2','3-IN-1 Smoke/ Strobe/ CO Detector'+DEVICE,'EA'),
@@ -92,6 +96,8 @@ def rule(name,part,trade,floor,bed,window):
         return prefix,'Light Fixture Install - '+label,'EA'
     if name in ('Vinyl Plank - Solid Core','Vinyl plank','Solid core vinyl plank'):
         return code_for(name,part,trade,floor),'Vinyl Plank - Solid Core','SF'
+    if name in ('Casing installation','Beam installation','Hardware installation') or name.endswith(' door installation'):
+        return '09.0.2','Labour - Interior Surface Wood','HR'
     if name=='Casing sanding' or name=='Casing touch-ups':
         return '11.0.0','Stain/Varathane Labour (2 top coats) .15hr/ft','HR'
     if name=='Window jamb sanding':
@@ -149,6 +155,8 @@ class Index:
     def resolve(self,name,u,part,trade,ref):
         mapped=rule(name,part,trade,self.floor,self.bed,self.window)
         code=mapped[0] if mapped else code_for(name,part,trade,self.floor)
+        if name.endswith(' door installation') or name in ('Hardware installation','Casing installation','Beam installation'):
+            code=code_for(name,part,trade,self.floor)
         if code not in self.codes:code=''
         if ref:
             confirmed=ref.startswith('['+u+'] ')
@@ -160,7 +168,9 @@ class Index:
             pool=self.by_code.get((mapped[0],norm(mapped[1])),[])
             x=self.choose(pool,u,True)
             if x:
-                if name in ('Window jamb sanding','Casing sanding','Casing touch-ups'):return x,code,'Related labour rate'
+                if name.endswith(' door installation') or name in ('Casing installation','Beam installation','Hardware installation','Window jamb sanding','Casing sanding','Casing touch-ups'):
+                    if x['normalized']!='HR':return None,code,'Check unit or price'
+                    return x,code or x['code'],'Related labour rate'
                 return x,code,'Inferred unit' if not x['normalized'] else 'Mapped'
             if pool:return None,code,'Check unit or price'
         return None,code,'Code only' if code else 'Unlinked'

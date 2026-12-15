@@ -59,3 +59,18 @@ class CatalogMapping(unittest.TestCase):
         x=Index([row('10.0.2','Vinyl Plank - Solid Core',6.20)]).for_room(self.room)
         self.assertIsNone(x.resolve('Floor covering','SF','Finishes','Flooring',None)[0])
         self.assertEqual(x.resolve('Floor covering','SF','Finishes','Flooring','[SF] 10.0.2 - Vinyl Plank - Solid Core')[0]['price'],620)
+
+    def test_legacy_per_unit_labels_and_zero_prices(self):
+        rows=[row('11.0.1.2','Interior door knobs',35,'per door'),
+            row('09.0.0','Main Install, Tape and Sand',2.25,'per surface square foot'),
+            row('07.0.2','Standard Lighting (1 per room)',250,'per unit'),
+            row('11.0.1','Doors - Stain/Varathane Material',25,'EA'),
+            row('07.9.2.2','Paradigm - Switches and dimmers, Lutron',0,'EA')]
+        self.answers['Doors']=[dict(door='Double swing',frame='2×6')]
+        self.answers['Electrical']=[dict(pots=True)]
+        lines=self.run_room(rows)
+        self.assertEqual(lines['Stained slab supplies']['total'],5000)
+        self.assertEqual(lines['Privacy handles']['total'],7000)
+        self.assertEqual(lines['Ceiling fixture']['match'],'Mapped')
+        self.assertEqual(lines['Wall drywall']['price'],225)
+        self.assertIsNone(lines['Decora dimmer']['price'])

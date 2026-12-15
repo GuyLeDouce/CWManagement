@@ -52,6 +52,9 @@ def evaluate(d,config,defaults,items,shared):
         indexes[k]=indexes.get(k,0)+1
         ident=k+'/'+str(indexes[k])
         override=d.get('overrides',{}).get(ident,{})
+        if override.get('unit',unit)!=unit:
+            flags.append('Review changed unit for '+name)
+            override={}
         original=round(q,4)
         qty=num(override.get('qty'),original)
         ref=override.get('catalog') or config.get('links',{}).get((name if unit!='HR' else 'Labour')+'|'+unit)
@@ -80,7 +83,7 @@ def evaluate(d,config,defaults,items,shared):
         calculate(data)
         lines.append(dict(id=ident,name=name,component=part,trade=trade or part,unit=unit,qty=qty,base=original,
             price=cents,total=total,sell=data['sell'],type=typ,selection=selection,body=body,excluded=excluded,
-            code=item['code'] if item else code,catalog=item['name'] if item else '',match=match,
+            code=item['code'] if item and match!='Related labour rate' else code,catalog=item['name'] if item else '',match=match,
             related='' if item else items.related(name,part,trade,unit),context=item['context'] if item else '',vendor=item['vendor'] if item else '',tags=item['tags'] if item else '',
             cost_type=item['cost_type'] if item else '',catalog_id=item['catalog_id'] if item else '',
             manual=bool(override),changed=bool(override and override.get('base')!=original)))
@@ -123,7 +126,13 @@ def evaluate(d,config,defaults,items,shared):
         if closet and double:add('Ball catch',2,trade='Doors')
         labour('Hardware installation',3 if closet and double else sets)
         labour('Slab finishing',3*sets*max(1,w*h/(sets*32*80))*(1.25 if t=='French' or a.get('glass') else 1),'Painting')
-        add(finish+' slab supplies',(2*w*h+3.5*(w+sets*h))/144,'SF',trade='Painting')
+        slab_area=(2*w*h+3.5*(w+sets*h))/144
+        supplied=items.resolve(finish+' slab supplies','EA',part,'Painting',None)[0]
+        if (supplied and supplied['normalized']=='EA' and not any('slab supplies/' in k and v.get('unit')!='EA' for k,v in d.get('overrides',{}).items())
+                and not any(config.get(t,{}).get(finish+' slab supplies|SF') for t in ('links','rates'))):
+            add(finish+' slab supplies',sets,'EA',trade='Painting',body=f'{slab_area:.2f} SF including faces and edges · priced per slab')
+        else:
+            add(finish+' slab supplies',slab_area,'SF',trade='Painting')
         labour('Jamb sanding and '+finish,(2*h+w)/12*(.065 if finish=='Painted' else .055),'Painting')
         sides=a.get('sides','Both')
         for j in range(0 if sides=='None' else 1 if sides=='One' else 2):
@@ -403,8 +412,8 @@ def publish(db,pid,user,state,builder,results):
         changes=[]
         for x in result['lines']:
             if x['excluded'] or not x['qty']:continue
-            line=dict(name=x['catalog'] or x['name'],unit=x['unit'],price=x['price'],quantity=str(x['qty']),total=x['total'],cost_type=x['cost_type'] or x['type'],code=x['code'],catalog_id=x['catalog_id'],
-                      vendor=x['vendor'],tags=x['tags'],match=x['match'],review=x['match']+' · verify '+x['unit'] if x['match'] in ('Inferred unit','Related labour rate') else '')
+            line=dict(name=x['name'] if x['match']=='Related labour rate' else x['catalog'] or x['name'],unit=x['unit'],price=x['price'],quantity=str(x['qty']),total=x['total'],cost_type=x['cost_type'] or x['type'],code=x['code'],catalog_id=x['catalog_id'],
+                      vendor=x['vendor'],tags=x['tags'],rate_source=x['catalog'],match=x['match'],review=x['match']+' · verify '+x['unit'] if x['match'] in ('Inferred unit','Related labour rate') else '')
             common=dict(lines=[line],room=label,room_id=rid,category=x['trade'],space='build',layout_row='source-guide-'+rid+'/'+records.version(x['id'])[:24])
             data=dict(**common,pricing=result['pricing'],rate=result['rate'])
             calculate(data)
