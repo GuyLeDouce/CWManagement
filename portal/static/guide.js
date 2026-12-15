@@ -153,10 +153,10 @@ async function create(from={}){
  await save('new');render()
 }
 function edit(l){
- const o=d.overrides[l.id]||{}, key=(l.unit==='HR'?'Labour':l.name)+'|'+l.unit
+ const o=d.overrides[l.id]||{}, key=l.name+'|'+l.unit
  const choices=s.catalog.filter(x=>!x.normalized||x.normalized===l.unit).map(x=>({...x,ref:(x.normalized?'':'['+l.unit+'] ')+x.reference}))
  const typed=o.catalog||cfg.links?.[key]||''
- dialog(l.name,'<label>Quantity · '+l.unit+'<input type="number" min="0" step="any" name="qty" value="'+esc(o.qty)+'" placeholder="'+l.base+'"></label><label>Unit cost · $<input type="number" min="0" step=".01" name="price" value="'+esc(o.price)+'"></label><label>Catalog item · '+l.unit+' or confirm blank unit<input name="catalog" list="matches" value="'+esc(typed)+'"></label><datalist id="matches">'+choices.map(x=>'<option value="'+esc(x.ref)+'">'+(x.price===null?'Unpriced':money(x.price))+'</option>').join('')+'</datalist><label><input type="checkbox" name="link"> Apply unit cost or catalog link to all matching lines in this project · '+esc(key)+'</label><label><input type="checkbox" name="exclude" '+(l.excluded?'checked':'')+'> Exclude this line</label><label><input type="checkbox" name="reset"> Restore calculated values</label>',async f=>{
+ dialog(l.name,'<p>'+esc(l.match)+' · '+esc(l.catalog||l.code)+' · '+(l.price===null?'Unpriced':money(l.price)+' / '+l.unit)+'</p><label>Quantity · '+l.unit+'<input type="number" min="0" step="any" name="qty" value="'+esc(o.qty)+'" placeholder="'+l.base+'"></label><label>Unit cost · $<input type="number" min="0" step=".01" name="price" value="'+esc(o.price)+'"></label><label>Catalog item · '+l.unit+' or confirm blank unit<input name="catalog" list="matches" value="'+esc(typed)+'"></label><datalist id="matches">'+choices.map(x=>'<option value="'+esc(x.ref)+'">'+(x.price===null?'Unpriced':money(x.price))+'</option>').join('')+'</datalist><label><input type="checkbox" name="link"> Apply unit cost or catalog link to all matching lines in this project · '+esc(key)+'</label><label><input type="checkbox" name="exclude" '+(l.excluded?'checked':'')+'> Exclude this line</label><label><input type="checkbox" name="reset"> Restore calculated values</label>',async f=>{
  const value=f.get('catalog')
  if(f.has('reset'))delete d.overrides[l.id]
  else{

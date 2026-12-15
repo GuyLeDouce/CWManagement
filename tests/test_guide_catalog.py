@@ -74,3 +74,10 @@ class CatalogMapping(unittest.TestCase):
         self.assertEqual(lines['Ceiling fixture']['match'],'Mapped')
         self.assertEqual(lines['Wall drywall']['price'],225)
         self.assertIsNone(lines['Decora dimmer']['price'])
+
+    def test_labour_rate_scope(self):
+        self.answers['Doors']=[dict(door='Single swing',frame='2×4')]
+        self.builder['config']['rates']={'Labour|HR':'85','Hardware installation|HR':'71'}
+        lines=self.run_room([])
+        self.assertEqual(lines['Hardware installation']['price'],7100)
+        self.assertEqual(lines['Casing installation']['price'],8500)

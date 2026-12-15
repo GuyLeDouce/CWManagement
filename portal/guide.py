@@ -57,7 +57,12 @@ def evaluate(d,config,defaults,items,shared):
             override={}
         original=round(q,4)
         qty=num(override.get('qty'),original)
-        ref=override.get('catalog') or config.get('links',{}).get((name if unit!='HR' else 'Labour')+'|'+unit)
+        key=name+'|'+unit
+        links=config.get('links',{})
+        rates=config.get('rates',{})
+        if unit=='HR' and not (links.get(key) or rates.get(key)):
+            key='Labour|HR'  # Preserve earlier project-wide labour settings.
+        ref=override.get('catalog') or links.get(key)
         item,code,match=items.resolve(name,unit,part,trade or part,ref)
         fallback=defaults.get('parts',{}).get(name,{})
         if not item and not ref and fallback.get('unit','').upper()==unit:
@@ -65,11 +70,10 @@ def evaluate(d,config,defaults,items,shared):
                 item=items.get((fallback['catalog_name'],unit))
                 if item:match='Room library'
             elif fallback.get('rate') and price is None:price=fallback['rate']
-        rates=config.get('rates',{})
-        if not ref and not override.get('price') and rates.get((name if unit!='HR' else 'Labour')+'|'+unit):
+        if not ref and not override.get('price') and rates.get(key):
             item=None
             match="Project rate"
-            price=rates.get((name if unit!='HR' else 'Labour')+'|'+unit) or price
+            price=rates.get(key) or price
         cents=item['price'] if item else (integer_money(price) if price is not None and not ref else None)
         if override.get('price','')!='':
             cents=integer_money(override['price'])
