@@ -262,6 +262,7 @@ function request(action){
   cfg.version=out.version;sheet.links=out.links
   if(tick!==serial)return
   totals=out.summary;dirty=false;cfg.spaces=out.spaces;shelf()
+  if(totals[sel]?.published)panel()
   const linked=roomFor(sel)?.[1]
   if(linked?.scope&&marker===-1){
    const input=app.querySelector('[data-field=name]')
@@ -395,6 +396,11 @@ async function scanRooms(at){
   tell('Added '+added.length+' room traces. Verify corners, opening sizes and framing before updating drafts.')
  }
 }
+function openingHint(){
+ const hint=$('openingHelp')
+ if(!hint)return
+ hint.textContent=tool==='Width'?'Click both ends of the opening to measure its width.': ['Door','Window'].includes(tool)?'Click the centre of the '+tool.toLowerCase()+' on the drawing. Esc cancels.':'Place a missing opening, then confirm its size in inches.'
+}
 function mode(t){
  if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
  if(edits[t]&&(!current()||totals[sel]?.published))return tell('Choose an unpublished room first.',true)
@@ -404,7 +410,7 @@ function mode(t){
  if(types[t]&&(!current()||custom(current().kind)))return tell('Select the room that owns this component first.',true)
  if(points.length&&t!==tool&&!confirm('Discard the unfinished trace?'))return
  if(t!=='Room'&&t!=='Detect'&&placing){placing='';shelf()}
- points=[];tool=t;hover=null
+ points=[];tool=t;hover=null;openingHint()
  document.querySelectorAll('[data-tool],[data-edit]').forEach(b=>b.classList.toggle('on',(b.dataset.tool||b.dataset.edit)===t))
  const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a room near its name to review the suggested outline.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
  tell(edits[t]||hint[t]||(types[t]?'Click to place a '+t.toLowerCase()+' in '+current().name+'. Enter dimensions in the side panel.':'Click each corner. Click the first point or Finish to complete. Shift locks an axis.'))
@@ -466,7 +472,8 @@ cv.onpointerdown=e=>{
  if((types[tool]||tool==='Width')&&!s)return tell('Select a room first.',true)
  if(types[tool]&&s){
   const [w,h]=({Door:[32,80],Window:[36,48],Closet:[72,24],'Feature wall':[120,Number(s.height||geom.height)*12]})[tool]
-  remember();s.marks.push({kind:tool,type:types[tool][0],at:snapped(e),w,h,frame:s.frame||''});marker=s.marks.length-1;mode('Select');changed();return
+  remember();if(tool==='Door')delete s.noDoor
+  s.marks.push({kind:tool,type:types[tool][0],at:snapped(e),w,h,frame:s.frame||''});marker=s.marks.length-1;mode('Select');changed();return
  }
  if(tool==='Detect'){scanRooms(p);return}
  const q=snapped(e)
@@ -533,7 +540,12 @@ function panel(){
  }
  const framing=['','2×4','2×6','2×8']
  let html='<h2>'+esc(m?m.kind+' · '+s.name:s.name)+'</h2><div class="quantity">'+metrics(s).label+'</div>'
+ if(!custom(s.kind)&&!totals[sel]?.published){
+  const count=k=>s.marks.filter(x=>x.kind===k).length
+  html+='<div class="openingActions"><strong>Placed · '+count('Door')+' doors · '+count('Window')+' windows</strong><div><button data-edit="Door">+ Add door</button> <button data-edit="Window">+ Add window</button></div><small id="openingHelp"></small></div>'
+ }
  if(m){
+  if(['Door','Window'].includes(m.kind)&&!totals[sel]?.published)html+='<button data-edit="Width">Measure width on plan</button>'
   html+='<button data-select="'+s.id+'">← Room settings</button>'+field('type','Configuration',types[m.kind])+field('w','Width · in')+field('h',m.kind==='Closet'?'Depth · in':'Height · in')
   if(['Door','Closet'].includes(m.kind))html+=field('frame','Framing',framing)
   if(m.kind==='Door'||m.kind==='Window')html+=field('link',m.kind==='Door'?'Shared opening ID':'Window ID','text')
@@ -551,10 +563,11 @@ function panel(){
    html+='<details><summary>Additional measurements</summary>'+Object.entries(cfg.measures).filter(([k])=>!['area','perimeter','length','width','height','doors','windows','shelves','openings','trim_gap'].includes(k)).map(([k,v])=>field(k,v,null,s.inputs).replace('data-field','data-measure')).join('')+'</details>'+field('shower','Shower',['None','Tiled','Acrylic'])+field('heated','Heated floor','check')
   }
   if(s.kind!=='Bedroom')html+=field('notes','Scope notes','text')
-  html+=s.marks.map((x,i)=>'<button data-marker="'+i+'">'+esc(x.kind)+' '+(i+1)+' · '+esc(x.type)+'</button>').join('')
+  html+=s.marks.map((x,i)=>'<button data-marker="'+i+'">'+esc(x.kind)+' '+(i+1)+' · '+esc(x.type)+(['Door','Window'].includes(x.kind)?' · '+esc(x.w)+'″ × '+esc(x.h)+'″':'')+'</button>').join('')
  }
  html+='<button id="delete">Remove '+(m?'component':'trace')+'</button><div id="details" class="stack"></div>'
  el.innerHTML=html
+ openingHint()
  const linked=roomFor(sel)?.[1]
  if(linked?.scope&&!m)el.querySelector('[data-field=name]').disabled=true
  if((s.place||sheet.links[s.id])&&!m)el.querySelector('[data-field=kind]').disabled=true
@@ -578,7 +591,7 @@ $('studio').addEventListener('click',e=>{
  const d=e.target.dataset
  if(d.edit){mode(tool===d.edit?'Select':d.edit);cv.focus({preventScroll:true});return}
  if(d.select){choose(d.select);mode('Select')}
- if(d.marker!==undefined)choose(sel,+d.marker)
+ if(d.marker!==undefined){mode('Select');choose(sel,+d.marker);$('settings').parentElement.scrollTop=0}
 })
 $('export').onclick=async()=>{
  await request('save')

@@ -46,3 +46,4 @@
 .scanRoom select{margin:5px 0;width:100%}
 .scanRoom:has(select:first-of-type:valid){border-left:3px solid var(--sea);padding-left:10px}
 @media(max-width:640px){.scanRoom{grid-template-columns:1fr}}
+#settings .openingActions{display:grid;gap:7px;padding:10px 0;border-bottom:1px solid var(--edge)}#settings .openingActions div{display:flex;gap:5px;flex-wrap:wrap}#settings .openingActions button:not(.on){color:#006469;border-color:#75b3b3}
