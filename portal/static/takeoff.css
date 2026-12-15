@@ -39,3 +39,10 @@
 #studio #delete{color:#99332e}
 @media(max-width:1020px){#studio{grid-template-columns:minmax(0,1fr)}#studio aside{height:auto;max-height:460px;border-top:1px solid var(--edge)}#viewport{height:50vh;min-height:300px}.empty-plan{grid-template-columns:1fr!important}}
 #takeoff [hidden]{display:none!important}
+#takeoff #reviewScan{width:min(900px,96vw)}
+#scanList{max-height:56vh;overflow:auto;margin:16px 0}
+.scanRoom{display:grid;grid-template-columns:42% 1fr;gap:14px;border-top:1px solid var(--edge);padding:14px 0}
+.scanRoom canvas{width:100%;background:#f0f5f7}
+.scanRoom select{margin:5px 0;width:100%}
+.scanRoom:has(select:first-of-type:valid){border-left:3px solid var(--sea);padding-left:10px}
+@media(max-width:640px){.scanRoom{grid-template-columns:1fr}}

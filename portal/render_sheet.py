@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 def render(raw,page):
     anchors=[]
+    labels=[]
     boxes=[]
     count=1
     Image.MAX_IMAGE_PIXELS=40_000_000
@@ -23,6 +24,28 @@ def render(raw,page):
             image=bitmap.to_pil().convert('RGB')
             if not sheet.get_rotation():
                 left,bottom,_,_=sheet.get_bbox()
+                # Retain short text runs with their positions for template matching.
+                try:
+                    text=sheet.get_textpage()
+                    if text is not None:
+                        run=[]
+                        def flush():
+                            if 1<len(run)<=80 and len(labels)<1500:
+                                labels.append([round(sum(r[1] for r in run)/len(run)), round(sum(r[2] for r in run)/len(run)), ''.join(r[0] for r in run).strip()])
+                            run.clear()
+                        for i in range(min(text.count_chars(),30000)):
+                            ch=chr(pdf.raw.FPDFText_GetUnicode(text,i))
+                            if not ch.isprintable():
+                                flush()
+                                continue
+                            x,y,X,Y=text.get_charbox(i)
+                            cx,cy=((x+X)/2-left)*scale,(h-(y+Y)/2+bottom)*scale
+                            size=max(4,(Y-y)*scale)
+                            if run and (abs(cy-run[-1][2])>max(size,run[-1][3])*.85 or abs(cx-run[-1][1])>max(size,run[-1][3])*3):flush()
+                            run.append((ch,cx,cy,size))
+                        flush()
+                except Exception:
+                    labels=[]
                 seen=set()
                 count_points=0
                 for obj in sheet.get_objects(filter=[pdf.raw.FPDF_PAGEOBJ_PATH],max_depth=1):
@@ -56,7 +79,7 @@ def render(raw,page):
     if min(image.size)<32: raise ValueError()
     out=io.BytesIO()
     image.save(out,'JPEG',quality=94)
-    return dict(width=image.width,height=image.height,pages=count,anchors=anchors,boxes=boxes),out.getvalue()
+    return dict(width=image.width,height=image.height,pages=count,labels=labels,anchors=anchors,boxes=boxes),out.getvalue()
 
 if __name__=='__main__':
     resource.setrlimit(resource.RLIMIT_CPU,(12,14))

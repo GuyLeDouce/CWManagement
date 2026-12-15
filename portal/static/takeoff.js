@@ -175,6 +175,69 @@ $('floorHeight').onchange=e=>{remember();geom.height=e.target.value;changed()}
 window.addEventListener('beforeunload',e=>{if(dirty||points.length){e.preventDefault();e.returnValue=true}})
 function choose(id,i=-1){sel=id;marker=i;panel();draw()}
 const types={Door:['Single swing','Double swing','Pocket','Sliding barn','French','Custom'],Window:['Fixed','Casement','Awning','Single hung','Double hung','Single slider','Double slider','Tilt and turn','Specialty','Combination','Custom'],Closet:['Reach-in','Double reach-in','Walk-in','Wardrobe','Custom'],'Feature wall':['Accent paint','Wallpaper','Horizontal shiplap','Vertical shiplap','Tongue and groove','Board and batten','Decorative mouldings','Wood slat panels','Reclaimed wood','Stone veneer','Brick veneer','Custom']}
+const review=$('reviewScan')
+$('dismissScan').onclick=()=>review.close()
+$('scan').onclick=async()=>{
+ if(!factor())return tell('Set the scale using a known dimension first.',true)
+ if(points.length)return tell('Finish or cancel your trace first.',true)
+ const list=$('scanList'),apply=$('applyScan')
+ list.textContent='Reading walls and openings…';apply.disabled=true;$('scanCount').textContent=''
+ review.showModal()
+ let matches
+ try{
+  await img.decode()
+  await new Promise(r=>setTimeout(r,50))
+  matches=recognizeRooms(img,sheet,factor(),cfg.recipes,geom.shapes)
+ }catch(e){list.textContent='Could not scan this drawing. Use Room to trace manually.';return}
+ list.replaceChildren()
+ if(!matches.length){list.textContent='No additional rectangular spaces found. Trace irregular or open rooms with Room.';return}
+ const cards=matches.map(({box,kind,label,openings})=>{
+  const [a,b,c,d]=box,W=c-a,H=d-b,f=factor()
+  const card=document.createElement('div')
+  card.className='scanRoom'
+  card.innerHTML='<canvas width="540" height="330"></canvas><div><strong>'+esc(label||'Unmatched space')+'</strong><br>'+ (W*f).toFixed(2)+' × '+(H*f).toFixed(2)+' ft · '+(W*H*f*f).toFixed(1)+' SF<select required aria-label="Room template"><option value="">Skip room</option>'+cfg.recipes.map(k=>'<option>'+esc(k)+'</option>').join('')+'</select>'+openings.map((g,i)=>'<select aria-label="Opening '+(i+1)+'"><option value="">'+(i+1)+' · '+g.width+'″ gap · Skip</option><option value="Door">'+(i+1)+' · Door '+g.width+'″ × 80″</option><option value="Window">'+(i+1)+' · Window '+g.width+'″ × 48″</option></select>').join('')+'</div>'
+  list.append(card)
+  const [select,...marks]=card.querySelectorAll('select')
+  select.value=kind||''
+  const pen=card.querySelector('canvas').getContext('2d'),k=Math.min(470/W,260/H)
+  pen.translate(270,165);pen.scale(k,k);pen.translate(-(a+c)/2,-(b+d)/2)
+  pen.drawImage(img,0,0)
+  pen.fillStyle='#009b9b22';pen.fillRect(a,b,W,H)
+  pen.lineWidth=3/k;pen.strokeStyle='#007b80';pen.strokeRect(a,b,W,H)
+  openings.forEach(({at:[x,y]},i)=>{
+   pen.fillStyle='#a44412';pen.beginPath();pen.arc(x,y,16/k,0,2*Math.PI);pen.fill()
+   pen.fillStyle='white';pen.font='bold '+18/k+'px sans-serif';pen.textAlign='center';pen.fillText(i+1,x,y+6/k)
+  })
+  return {select,marks,openings,points:[[a,b],[c,b],[c,d],[a,d]]}
+ })
+ const selected=()=>cards.filter(r=>r.select.value)
+ list.onchange=()=>{
+  const count=selected().length
+  $('scanCount').textContent=count+' of '+cards.length+' selected · '+(150-geom.shapes.length)+' spaces left'
+  apply.disabled=!count||count+geom.shapes.length>150
+ }
+ list.onchange()
+ apply.onclick=()=>{
+  const added=[],taken=geom.shapes.flatMap(s=>s.marks)
+  for(const row of selected()){
+   const kind=row.select.value,marks=[]
+   let i=1
+   while([...geom.shapes,...added].some(r=>r.name===kind+' #'+i))i++
+   for(const [j,el] of row.marks.entries()){
+    if(!el.value)continue
+    const gap=row.openings[j]
+    if(taken.some(m=>dist(m.at,gap.at)*factor()<.85)){
+     $('scanCount').textContent='Shared opening selected twice. Assign it to one room only.';return
+    }
+    const mark={at:gap.at,w:gap.width,h:el.value==='Door'?80:48,type:types[el.value][0],kind:el.value,frame:''}
+    marks.push(mark);taken.push(mark)
+   }
+   added.push({id:unique(),kind,name:kind+' #'+i,points:row.points,marks,inputs:{},unit:'SF'})
+  }
+  remember();geom.shapes.push(...added);sel=added[0].id;marker=-1;review.close();mode('Select');changed()
+  tell('Added '+added.length+' room traces. Verify corners, opening sizes and framing before updating drafts.')
+ }
+}
 function mode(t){
  if(!factor()&&!['Scale','Pan','Select'].includes(t))return tell('Calibrate the sheet first.',true)
  if(t==='Width'&&!current()?.marks[marker])return tell('Choose a placed opening or feature before tracing its width.',true)

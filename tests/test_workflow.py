@@ -127,12 +127,14 @@ class PortalWorkflow(unittest.TestCase):
         canvas=Canvas(pdf,pagesize=(600,400))
         canvas.showPage()
         canvas.rect(100,100,300,200)
+        canvas.drawString(175,180,"HOME OFFICE")
         canvas.save();pdf.seek(0)
         path=self.post(c,path,dict(action='upload',drawing=(pdf,'sample.pdf'),floor='Main floor',page=2,
                                    version=state['version']),200).json['url']
         state=read(path)
         self.assertEqual(state['sheet']['pages'],2)
         self.assertTrue(state['sheet']['boxes'])
+        self.assertIn('HOME OFFICE',[label[2] for label in state['sheet']['labels']])
         self.assertEqual(c.get(state['image']).mimetype,'image/jpeg')
         obj=dict(id='a'*32,kind='Bedroom',name='Lake',points=[[0,0],[1200,0],[1200,1000],[0,1000]],
                  marks=[dict(kind='Window',type='Fixed',at=[700,0],w=36,h=48)],noCloset=True,frame='2×4')

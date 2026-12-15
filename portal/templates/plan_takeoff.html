@@ -28,7 +28,14 @@
 <select aria-label="Overlay" id="layer"><option>Rooms</option><option>Pricing</option><option>Selections</option><option>Missing prices</option><option>Drawing only</option></select>
 </div>
 <div id="studio">
+<dialog id="reviewScan">
+<div class="pairline"><h2>Review detected rooms</h2><button id="dismissScan">Cancel</button></div>
+<p>Check inside faces and dimensions against the plan. Choose a template to include a room. Wall gaps start excluded. Confirm opening types and adjust default heights before syncing.</p>
+<div id="scanList"></div>
+<div class="pairline"><strong id="scanCount"></strong><button class="btn" id="applyScan">Add selected traces</button></div>
+</dialog>
 <div class="tools">
+<button class="btn" id="scan">Scan rooms</button>
 {% for k in ['Select','Pan','Scale','Room','Detect','Wall','Area','Length','Door','Window','Closet','Feature wall','Width'] %}<button data-tool="{{ k }}">{{ k }}</button>{% endfor %}
 </div>
 <div id="work">
@@ -42,5 +49,6 @@
 <p class="muted">Trace inside finished faces. Count shared work once. Verify printed dimensions, rotations and any inconsistent scales. Use one drawing per scale. Drafts stay internal until reviewed.</p>
 {% endif %}
 </section>
+<script defer src="{{ url_for('static',filename='recognition.js') }}"></script>
 <script defer src="{{ url_for('static',filename='takeoff.js') }}"></script>
 {% endblock %}
