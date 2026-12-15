@@ -26,12 +26,65 @@ $('fileform').onsubmit=async e=>{
  try{location.assign((await post('upload',form)).url)}
  catch(err){$('uploadStatus').textContent=err.message;e.submitter.disabled=false}
 }
+app.canRefresh=()=>!app.querySelector('dialog[open]')
+app.roomVersion=()=>cfg.version
 if(!sheet){$('start').onclick=$('upload').onclick;return}
 let geom=sheet.geom,tool='Select',sel='',marker=-1,history=[],future=[],points=[],hover=null,drag=null,totals={},dirty=false,timer,serial=0,queue=Promise.resolve(),z=1,ox=0,oy=0
+app.canRefresh=()=>!dirty&&!points.length&&!drag&&!placing&&!app.querySelector('dialog[open],input:focus,select:focus')
 const cv=$('plan'),ctx=cv.getContext('2d'),img=new Image(),current=()=>geom.shapes.find(s=>s.id===sel)
 const factor=()=>geom.scale?geom.scale.feet/dist(...geom.scale.points):0
 const project=p=>[p[0]*z+ox,p[1]*z+oy]
 const unique=()=>crypto.randomUUID().replaceAll('-','')
+let placing=''
+app.querySelector('a[href="'+cfg.roomsUrl+'"]').onclick=async e=>{
+ e.preventDefault()
+ if(dirty)await request('save')
+ location.assign(cfg.roomsUrl)
+}
+const roomFor=id=>Object.entries(cfg.spaces).find(([k,r])=>r.sheet===cfg.sid&&r.shape===id)
+const available=()=>Object.entries(cfg.spaces).filter(([k,r])=>!r.sheet&&r.floor===sheet.floor&&!geom.shapes.some(s=>s.place===k))
+function place(s,key){
+ const r=cfg.spaces[key]
+ Object.assign(s,{place:key,name:r.name,kind:r.kind,height:r.inputs.height||'',inputs:{...r.inputs},heated:r.heated,shower:r.shower})
+ for(const k of ['area','perimeter','height'])delete s.inputs[k]
+}
+function shelf(){
+ const box=$('roomShelf')
+ if(!box)return
+ const entries=Object.entries(cfg.spaces)
+ box.previousElementSibling.textContent='Project rooms · '+entries.length
+ if(!entries.length){box.textContent='Saved room traces appear in Rooms & spaces.';return}
+ entries.sort((a,b)=>Number(b[1].floor===sheet.floor)-Number(a[1].floor===sheet.floor)||a[1].name.localeCompare(b[1].name))
+ const active=roomFor(sel)?.[0]||placing||box.querySelector('select')?.value||cfg.focus
+ box.innerHTML='<select aria-label="Project room">'+entries.map(([k,r])=>'<option value="'+esc(k)+'" '+(active===k?'selected':'')+'>'+esc(r.floor+' · '+r.name+(r.sheet?' · On plan':' · Unplaced'))+'</option>').join('')+'</select><small></small><button></button><a>Room details →</a>'
+ const q=box.querySelector('select'),btn=box.querySelector('button'),link=box.querySelector('a')
+ q.onchange=()=>{
+  const key=q.value,r=cfg.spaces[key],v=r.inputs
+  link.href=cfg.roomsUrl+'?room='+key
+  let info=box.querySelector('details')
+  if(!info){info=document.createElement('details');box.append(info)}
+  info.innerHTML='<summary>Room parameters</summary>'+Object.entries(v).filter(([k,x])=>cfg.measures[k]&&x!=='').map(([k,x])=>'<div>'+esc(cfg.measures[k])+' · '+esc(x)+'</div>').join('')+'<p>'+esc(r.kind)+(r.heated?' · Heated floor':'')+(r.shower!=='None'?' · '+esc(r.shower)+' shower':'')+'</p><p>'+esc(r.parts.join(' · '))+'</p>'+Object.entries(r.overrides).filter(([k,x])=>x).map(([k,x])=>'<div>'+esc(k)+' · '+esc(x)+'</div>').join('')
+  const other=r.floor!==sheet.floor
+  box.querySelector('small').textContent=[v.area?v.area+' SF':v.length&&v.width?v.length+' × '+v.width+' ft':'',v.height?v.height+' ft high':'',v.doors?v.doors+' doors':'',v.windows?v.windows+' windows':'',r.scope?'Review estimate in Rooms & spaces':''].filter(Boolean).join(' · ')
+  btn.textContent=r.sheet?'Show on plan':other?'Choose '+r.floor+' drawing':placing===key?'Cancel placement':'Trace this room'
+  btn.onclick=async()=>{
+   if(r.sheet===cfg.sid){placing='';mode('Select');choose(r.shape);fit();return}
+   if(r.sheet||other){
+    if(dirty)await request('save')
+    const next=r.sheet||cfg.choices.find(c=>c.floor===r.floor&&!c.compare)?.id
+    if(next)location.assign(location.pathname+'?sheet='+next+'&room='+key)
+    else{$('fileform').elements.floor.value=r.floor;$('upload').click()}
+    return
+   }
+   if(placing===key){placing='';points=[];mode('Select');shelf();return}
+   if(!factor())return tell('Calibrate the drawing first.',true)
+   if(points.length)return tell('Finish or cancel the current outline first.',true)
+   placing=key;choose('');mode('Room');tell('Trace '+r.name+' · the outline replaces its area and perimeter. Click the first corner to finish.')
+  }
+ }
+ q.onchange()
+ link.onclick=async e=>{e.preventDefault();if(dirty)await request('save');location.assign(link.href)}
+}
 function metrics(s){
  const f=factor(),p=s.points
  let length=0,area=0
@@ -143,10 +196,15 @@ function request(action){
   const out=await post(action,data)
   cfg.version=out.version;sheet.links=out.links
   if(tick!==serial)return
-  totals=out.summary;dirty=false
+  totals=out.summary;dirty=false;cfg.spaces=out.spaces;shelf()
+  const linked=roomFor(sel)?.[1]
+  if(linked?.scope&&marker===-1){
+   const input=app.querySelector('[data-field=name]')
+   if(input)input.disabled=true
+  }
   $('syncstate').textContent=sheet.compare?'Comparison only · saved':action==='sync'?'Builder drafts updated':'Tracing saved · update drafts to apply changes'
   summary()
-  if(action==='sync')location.assign(cfg.guide)
+  if(action==='sync')location.assign(out.reviewRoom?cfg.roomsUrl+'?room='+out.reviewRoom+'&review=1':cfg.guide)
  })
  queue.catch(err=>{tell(err.message,true);$('syncstate').textContent='Changes not saved';$('studio').inert=false})
  return queue
@@ -198,6 +256,7 @@ $('scan').onclick=async()=>{
   card.innerHTML='<canvas width="540" height="330"></canvas><div><strong>'+esc(label||'Unmatched space')+'</strong><br>'+ (W*f).toFixed(2)+' × '+(H*f).toFixed(2)+' ft · '+(W*H*f*f).toFixed(1)+' SF<select required aria-label="Room template"><option value="">Skip room</option>'+cfg.recipes.map(k=>'<option>'+esc(k)+'</option>').join('')+'</select>'+openings.map((g,i)=>'<select aria-label="Opening '+(i+1)+'"><option value="">'+(i+1)+' · '+g.width+'″ gap · Skip</option><option value="Door">'+(i+1)+' · Door '+g.width+'″ × 80″</option><option value="Window">'+(i+1)+' · Window '+g.width+'″ × 48″</option></select>').join('')+'</div>'
   list.append(card)
   const [select,...marks]=card.querySelectorAll('select')
+  if(!sheet.compare)for(const [k,r] of available())select.add(new Option('Existing · '+r.name,'@'+k))
   select.value=kind||''
   const pen=card.querySelector('canvas').getContext('2d'),k=Math.min(470/W,260/H)
   pen.translate(270,165);pen.scale(k,k);pen.translate(-(a+c)/2,-(b+d)/2)
@@ -232,7 +291,14 @@ $('scan').onclick=async()=>{
     const mark={at:gap.at,w:gap.width,h:el.value==='Door'?80:48,type:types[el.value][0],kind:el.value,frame:''}
     marks.push(mark);taken.push(mark)
    }
-   added.push({id:unique(),kind,name:kind+' #'+i,points:row.points,marks,inputs:{},unit:'SF'})
+   const obj={id:unique(),kind,name:kind+' #'+i,points:row.points,marks,inputs:{},unit:'SF'}
+   if(kind.startsWith('@')){
+    if(added.some(o=>o.place===kind.slice(1))){$('scanCount').textContent='Select each existing room once.';return}
+    place(obj,kind.slice(1))
+   }else if(!sheet.compare&&Object.values(cfg.spaces).some(r=>r.floor===sheet.floor&&r.name===obj.name)){
+    $('scanCount').textContent='Choose Existing · '+obj.name+' or skip this space.';return
+   }
+   added.push(obj)
   }
   remember();geom.shapes.push(...added);sel=added[0].id;marker=-1;review.close();mode('Select');changed()
   tell('Added '+added.length+' room traces. Verify corners, opening sizes and framing before updating drafts.')
@@ -245,6 +311,7 @@ function mode(t){
  if((types[t]||t==='Width')&&totals[sel]?.published)return tell('Published room is locked.',true)
  if(types[t]&&(!current()||custom(current().kind)))return tell('Select the room that owns this component first.',true)
  if(points.length&&t!==tool&&!confirm('Discard the unfinished trace?'))return
+ if(t!=='Room'&&t!=='Detect'&&placing){placing='';shelf()}
  points=[];tool=t;hover=null
  document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t))
  const hint={Width:'Click both ends to measure the selected component width.',Detect:'Click inside a closed vector rectangle. Check the outline before accepting it.',Select:'Select a shape or drag a corner to edit. Scroll to zoom. Hold Alt to disable snapping.',Pan:'Drag to pan the sheet.',Scale:'Click both ends of a known dimension. Choose the longest reliable dimension available.'}
@@ -261,6 +328,11 @@ function finish(){
  if(!kind)return
  remember()
  const s={id:unique(),name:kind+' #'+(geom.shapes.filter(x=>x.kind===kind).length+1),kind,points,marks:[],inputs:{},unit:isLine?'LF':'SF'}
+ if(tool==='Room'&&placing){place(s,placing);placing=''}
+ else if(tool==='Room'&&!sheet.compare){
+  let i=1
+  while(Object.values(cfg.spaces).some(r=>r.floor===sheet.floor&&r.name===s.name)||geom.shapes.some(r=>r.name===s.name))s.name=kind+' #'+(++i)
+ }
  geom.shapes.push(s);points=[];sel=s.id;marker=-1;mode('Select');changed()
 }
 $('finish').onclick=finish
@@ -343,6 +415,7 @@ cv.onpointermove=e=>{
 }
 cv.onpointerup=cv.onpointercancel=()=>{if(drag?.moved)changed();drag=null}
 function panel(){
+ shelf()
  $('metric').textContent=geom.scale?geom.scale.feet+' ft reference':'Scale required'
  $('index').innerHTML='<strong>Traces · '+geom.shapes.length+'</strong>'+geom.shapes.map(s=>'<button class="'+(sel===s.id?'on':'')+'" data-select="'+s.id+'">'+esc(s.name)+' · '+metrics(s).label+'</button>').join('')
  const s=current(),el=$('settings')
@@ -375,6 +448,9 @@ function panel(){
  }
  html+='<button id="delete">Remove '+(m?'component':'trace')+'</button><div id="details" class="stack"></div>'
  el.innerHTML=html
+ const linked=roomFor(sel)?.[1]
+ if(linked?.scope&&!m)el.querySelector('[data-field=name]').disabled=true
+ if((s.place||sheet.links[s.id])&&!m)el.querySelector('[data-field=kind]').disabled=true
  if(totals[sel]?.published)el.querySelectorAll('input,select,#delete').forEach(n=>n.disabled=true)
  el.querySelectorAll('[data-field],[data-measure]').forEach(input=>input.onchange=()=>{
   const k=input.dataset.field||input.dataset.measure,obj=input.dataset.measure?s.inputs:a
@@ -384,7 +460,7 @@ function panel(){
  })
  $('delete').onclick=()=>{
   if(!m&&sheet.links[s.id])return tell('Remove the linked draft from Project builder first. Published rooms are locked.',true)
-  if(!confirm('Remove this '+(m?'component':'trace')+'?'))return
+  if(!confirm(!m&&roomFor(s.id)?'Remove this outline? The room stays in Rooms & spaces.':'Remove this '+(m?'component':'trace')+'?'))return
   remember()
   if(m){s.marks.splice(marker,1);marker=-1}else{geom.shapes=geom.shapes.filter(o=>o!==s);sel=''}
   changed()
@@ -411,5 +487,6 @@ $('export').onclick=async()=>{
  const href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
  const link=document.createElement('a');link.href=href;link.download='cedar-winds-takeoff.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),2000)
 }
+if(cfg.spaces[cfg.focus]?.sheet===cfg.sid)sel=cfg.spaces[cfg.focus].shape
 panel();mode(factor()?'Select':'Scale');request('preview')
 })()

@@ -419,6 +419,12 @@ def publish(db,pid,user,state,builder,results):
         floor=r.get('floor','Main floor')
         if floor not in rooms.FLOORS: raise ValueError('Choose a floor.')
         room=dict(floor=floor,name=r['name'].strip(),kind=d.get('drawingKind','Bedroom'),inputs={k:str(result[k]) for k in ('area','perimeter','height','ceiling')},parts=[],overrides={},heated=False,shower='None',shared=[])
+        if rid in state['rooms'] and d.get('drawing'):
+            existing=state['rooms'][rid]
+            if existing.get('roomScope'):raise ValueError('This room already has estimate scope. Review it in Rooms & spaces.')
+            if existing['name']!=room['name'] or existing['floor']!=floor:raise ValueError('Change linked names in Rooms & spaces first.')
+            labels.discard(rooms.label(existing).casefold())
+            room=existing
         label=rooms.label(room)
         if label.casefold() in labels: raise ValueError('Duplicate room name on this floor.')
         labels.add(label.casefold())

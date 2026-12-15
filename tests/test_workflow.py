@@ -163,6 +163,45 @@ class PortalWorkflow(unittest.TestCase):
         obj['points'][1],obj['points'][2]=obj['points'][2],obj['points'][1]
         post('save',422)
 
+    def test_room_plan_roundtrip(self):
+        import html,json,re
+        from PIL import Image
+        from portal import rooms
+        c=self.login('owner@example.test','owner-test-password')
+        base=self.post(c,'/projects',dict(name='Roundtrip',address='Lake',closeout='10000')).location
+        path=base+'/takeoff'
+        def page():
+            return json.loads(html.unescape(re.search('data-payload="(.*?)"',c.get(path).text)[1]))
+        def change(url,**data):
+            token=re.search('name="version" value="([^"]+)"',c.get(url).text)[1]
+            return self.post(c,url,dict(version=token,**data))
+        detail=change(base+'/rooms',intent='add',floor='Main floor',kind='Kitchen',qty_Kitchen=1).location
+        state=page()
+        rid=next(iter(state['spaces']))
+        pdf=io.BytesIO()
+        Image.new('RGB',(500,500),'white').save(pdf,'PNG');pdf.seek(0)
+        path=self.post(c,path,dict(action='upload',drawing=(pdf,'sample.png'),floor='Main floor',page=1,
+                                   version=state['version']),200).json['url']
+        obj=dict(id=uid(),place=rid,kind='Kitchen',name='Kitchen',points=[[0,0],[120,0],[120,100],[0,100]],
+                 marks=[dict(kind='Window',type='Fixed',at=[70,0],w=36,h=48)],inputs={})
+        geom=dict(height=9,scale=dict(points=[[0,0],[120,0]],feet=12),shapes=[obj])
+        def trace(action='save',expected=200):
+            return self.post(c,path,dict(action=action,geometry=json.dumps(geom),version=page()['version']),expected).json
+        self.assertEqual(trace()['spaces'][rid]['inputs']['windows'],'1')
+        self.assertIn('120.0 SF',c.get(detail).text)
+        change(detail,intent='parameters',name='Lake kitchen',height='11',area='200',fixtures='5',parts=['Floor covering'])
+        data=page()
+        self.assertEqual(len(data['spaces']),1)
+        geom=data['sheet']['geom']
+        room=geom['shapes'][0]
+        self.assertEqual((room['name'],room['height'],room['inputs']['fixtures']),('Lake kitchen','11','5'))
+        self.assertEqual(data['spaces'][rid]['inputs']['area'],'120.0')
+        self.assertEqual(trace('sync')['links'][obj['id']],rid)
+        with database() as db:
+            self.assertFalse(entries(db,base.split('/')[-1],'estimate'))
+        geom['shapes']=[]
+        trace('save',422)
+
     def test_plan_generic_scope(self):
         from portal import tracing,rooms,guide
         sid=uid()

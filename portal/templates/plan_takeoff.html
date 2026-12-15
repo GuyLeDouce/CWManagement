@@ -3,14 +3,16 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='takeoff.css') }}">
 <section id="takeoff" data-csrf="{{ csrf }}" data-payload="{{ payload|tojson|forceescape }}">
 <div class="pairline"><div><div class="breadcrumb">{{ project.name }} / Project builder</div><h1>Plan takeoff</h1></div>
-<div class="buttons"><a class="btn secondary" href="{{ payload.guide }}">Review drafts</a><button id="upload" class="btn">+ Add sheet</button></div></div>
+<div class="buttons"><a class="btn secondary" href="{{ payload.roomsUrl }}">Rooms &amp; spaces</a><a class="btn secondary" href="{{ payload.guide }}">Review drafts</a><button id="upload" class="btn">+ Add sheet</button></div></div>
+{% if not payload.sheet or not payload.sheet.compare %}<details class="card rollup" open><summary>Project rooms · {{ payload.spaces|length }}</summary><div class="pairline" id="roomShelf">
+{% for k,r in payload.spaces.items() %}<a href="{{ payload.roomsUrl }}?room={{ k }}">{{ r.floor }} · {{ r.name }}</a>{% else %}Trace a room to add it to Rooms &amp; spaces.{% endfor %}</div></details>{% endif %}
 <div id="say" role="status"></div>
 <dialog id="filebox"><form class="stack" id="fileform">
 <h2>Add a drawing</h2>
 <p>Upload a floor plan or detail with a known dimension. Each page becomes a private draft image in the Planroom. The original file stays with you.</p>
 <label>PDF or image · up to 25 MB<input type="file" name="drawing" required accept=".pdf,.jpg,.jpeg,.webp,.png"></label>
 <label>Drawing name<input name="title" placeholder="Main level · Revision A" maxlength="90"></label>
-<div class="pair"><label>Floor<select name="floor">{% for f in payload.floors %}<option {{ 'selected' if f==(payload.sheet.floor if payload.sheet else 'Main floor') }}>{{ f }}</option>{% endfor %}</select></label>
+<div class="pair"><label>Floor<select name="floor">{% for f in payload.floors %}<option {{ 'selected' if f==(payload.spaces[payload.focus].floor if payload.focus in payload.spaces else payload.sheet.floor if payload.sheet else 'Main floor') }}>{{ f }}</option>{% endfor %}</select></label>
 <label>Page number<input name="page" type="number" required min="1" value="1"></label></div>
 {% if payload.sheet and payload.sheet.links and not payload.sheet.compare %}<label><input type="checkbox" name="compare"> Compare with this sheet only</label><small>Uses the current draft or published builder snapshot. Calibrate the new page using the same endpoints in the same order. No project records will change.</small>{% endif %}
 <div class="warn" id="uploadStatus"></div>
@@ -51,4 +53,5 @@
 </section>
 <script defer src="{{ url_for('static',filename='recognition.js') }}"></script>
 <script defer src="{{ url_for('static',filename='takeoff.js') }}"></script>
+<script defer src="{{ url_for('static',filename='room-refresh.js') }}"></script>
 {% endblock %}

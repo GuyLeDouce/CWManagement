@@ -2055,6 +2055,13 @@ def room_library():
         return render_template("room_library.html",lib=lib,part=part,roomtype=kind,catalog=catalog,version=version,
                                measures=rooms.MEASURES,finishes=rooms.FINISHES)
 
+def linked_rooms(db,pid):
+    state=rooms.get(db,pid)
+    for sid,s in state.get('drawings',{}).items():
+        if 'spaces' not in s and not s.get('compare') and s['geom']['shapes']:
+            tracing.connect(state,sid,s['geom'],rooms.library(db),legacy=True)
+    return state
+
 @app.route("/p/<pid>/rooms",methods=["GET","POST"])
 def room_home(pid):
     if g.space!="build" or g.user["role"] not in MANAGEMENT|CREW|{"client"}:
@@ -2067,8 +2074,13 @@ def room_home(pid):
         if writing:
             require_role(FINANCE)
             db.lock(pid)
-        state=rooms.get(db,pid)
+        state=linked_rooms(db,pid)
         spaces=state["rooms"]
+        placed=tracing.placements(state)
+        drafts=state.get('builder',{}).get('drafts',{})
+        managed={k for k in placed if not spaces[k].get('roomScope')}
+        protected={k for k in placed if drafts.get(k,{}).get('published')}
+        fixed={k:tracing.locked_inputs(obj) for k,(_,obj) in placed.items()}
         if rid and rid not in spaces:
             abort(404)
         lib=rooms.library(db) if manage else {}
@@ -2080,6 +2092,7 @@ def room_home(pid):
                   and visible(r,g.user) and r["audience"] in {"client","shared"} and
                   r["id"] in images]
         version=records.version([state,lib,rows]) if manage else ""
+        if manage and not writing and request.args.get("check")=="1":return jsonify(version=version)
         room=spaces.get(rid)
         preview=None
         if writing:
@@ -2088,6 +2101,10 @@ def room_home(pid):
                     raise ValueError("This project changed. Review the current room list and try again.")
                 intent=read_text("intent")
                 prior={k:rooms.config_stamp(state,v) for k,v in spaces.items()}
+                if rid in placed and intent=="remove":raise ValueError("Remove the plan trace before deleting this room.")
+                if rid in protected and intent=="parameters":raise ValueError("Published plan rooms are locked.")
+                if rid in managed and intent in {"attach","import"}:raise ValueError("Use Project builder for a traced room.")
+                before_inputs={k:r["inputs"].copy() for k,r in spaces.items()}
                 if intent=="add":
                     added=[]
                     for k in request.form.getlist("kind"):
@@ -2127,6 +2144,7 @@ def room_home(pid):
                     name=spaces[new_id]["name"]
                     spaces[new_id]=dict(copy.deepcopy(room),name=name,floor=read_text("floor"),shared=[])
                     spaces[new_id].pop("applied",None)
+                    spaces[new_id].pop("roomScope",None)
                     rid=new_id
                 elif intent=="remove" and room:
                     if any(r["data"].get("room_id")==rid for r in rows) or room["shared"]:
@@ -2200,7 +2218,7 @@ def room_home(pid):
                 elif intent in {"preview","apply"}:
                     catalog=source(db,"catalog")
                     defaults=project_defaults(db,pid)
-                    preview=[(rooms.label(r),rooms.plan(state,k,lib,defaults,catalog,rows)) for k,r in spaces.items() if not rid or k==rid]
+                    preview=[(rooms.label(r),rooms.plan(state,k,lib,defaults,catalog,rows)) for k,r in spaces.items() if k not in managed and (not rid or k==rid)]
                     digest=records.version(preview)
                     if intent=="apply":
                         if read_text("digest")!=digest:
@@ -2208,7 +2226,7 @@ def room_home(pid):
                         for _,changes in preview:
                             rooms.apply(db,pid,g.user["id"],changes)
                         for key,space in spaces.items():
-                            if not rid or rid==key:
+                            if key not in managed and (not rid or rid==key):
                                 space["applied"]=rooms.config_stamp(state,space)
                         rooms.store(db,pid,state)
                         flash("Takeoff saved. Check unpriced items in OFC readiness.","success")
@@ -2222,6 +2240,21 @@ def room_home(pid):
                 elif intent in {"standards","grid"}:
                     targets=[k for k,r in spaces.items() if prior[k]!=rooms.config_stamp(state,r)
                              and (intent=="grid" or r.get("applied"))]
+                if intent in {"grid","parameters"}:
+                    for key in targets:
+                        if key not in placed:continue
+                        original=before_inputs[key]
+                        r=spaces[key]
+                        if key in protected:raise ValueError("Published plan rooms are locked.")
+                        for k in fixed[key]:
+                            if k in original:r["inputs"][k]=original[k]
+                            else:r["inputs"].pop(k,None)
+                        sid,obj=placed[key]
+                        tracing.reflect(r,obj)
+                        if key in managed:
+                            obj['roomConfig']=rooms.config_stamp(state,r)
+                sync_only=bool(targets) and all(key in managed for key in targets)
+                targets=[key for key in targets if key not in managed]
                 if targets:
                     catalog=source(db,"catalog")
                     defaults=project_defaults(db,pid)
@@ -2241,7 +2274,7 @@ def room_home(pid):
                     if pending:
                         flash(f"{pending} room(s) need review for removals or potential duplicates. Those estimates are unchanged.","error")
                 else:
-                    flash("Saved.","success")
+                    flash("Saved to Plan takeoff. Update builder drafts there before publishing." if sync_only else "Saved.","success")
                 rooms.store(db,pid,state)
                 if targets and pending and rid:
                     return redirect(url_for("room_home",pid=pid,room=rid,review=1))
@@ -2250,7 +2283,7 @@ def room_home(pid):
                 db.connection.rollback()
                 flash(str(error) if isinstance(error,ValueError) else "Check the room measurements.","error")
                 return redirect(url_for("room_home",pid=pid,room=rid or None))
-        if manage and rid and request.args.get("review")=="1":
+        if manage and rid and rid not in managed and request.args.get("review")=="1":
             preview=[(rooms.label(room),rooms.plan(state,rid,lib,project_defaults(db,pid),source(db,"catalog"),rows))]
             return render_template("room_review.html",kind="rooms",project=project,preview=preview,version=version,digest=records.version(preview),rid=rid)
         cards={}
@@ -2273,7 +2306,7 @@ def room_home(pid):
         templates=source(db,"specs") if manage and rid else []
         idx=request.args.get("source",type=int)
         master=templates[idx] if idx is not None and 0<=idx<len(templates) else None
-        return render_template("rooms.html",project=project,kind="rooms",cards=cards,rid=rid,room=room,manage=manage,
+        return render_template("rooms.html",project=project,kind="rooms",placed=placed,managed=managed,protected=protected,fixed=fixed,cards=cards,rid=rid,room=room,manage=manage,
             grid=rooms.GRID,templates=templates,master=master,library_version=records.version([source(db,"catalog"),master]) if master else "",
             lib=lib,floors=rooms.FLOORS,suggest=rooms.SUGGEST,measures=rooms.MEASURES,finishes=rooms.FINISHES,
             state=state,version=version,specs=specs,drawings=drawings,values=rooms.measurements(room) if room else {},
@@ -2307,7 +2340,7 @@ def build_guide(pid):
     with database(write=writing) as db:
         project=project_access(db,pid)
         if writing: db.lock(pid)
-        state=rooms.get(db,pid)
+        state=linked_rooms(db,pid)
         b=state.setdefault('builder',dict(drafts={},config={}))
         if writing and URL and '"action":"template"' in request.form.get('change',''):
             db.run('SELECT pg_advisory_xact_lock(8325617)')
@@ -2415,9 +2448,12 @@ def plan_takeoff(pid):
     with database(write=writing) as db:
         project=project_access(db,pid)
         if writing:db.lock(pid)
-        state=rooms.get(db,pid)
+        state=linked_rooms(db,pid)
         sheets=state.setdefault('drawings',{})
-        sid=request.args.get('sheet') or next(iter(sheets),'')
+        placed=tracing.placements(state)
+        focus=request.args.get('room','')
+        focus_floor=state['rooms'].get(focus,{}).get('floor')
+        sid=request.args.get('sheet') or (placed[focus][0] if focus in placed else next((k for k,v in sheets.items() if v['floor']==focus_floor and not v.get('compare')),next(iter(sheets),'')))
         if sid and sid not in sheets:abort(404)
         sheet=sheets.get(sid)
         lib=rooms.library(db)
@@ -2425,11 +2461,17 @@ def plan_takeoff(pid):
         defaults=project_defaults(db,pid)
         defaults.update(lib,standards=state['standards'],tax=(source(db,'sheet.'+pid+'.build') or {}).get('tax',1300))
         def revision():
-            return records.version([sheet,state.get('builder'),defaults,catalog])
+            return records.version([sheet,state.get('builder'),defaults,catalog,state['rooms'],sorted(tracing.placements(state))])
+        def room_list():
+            locations=tracing.placements(state)
+            return {k:dict(**tracing.room_fields(state,k),sheet=page,shape=obj['id'] if obj else '',scope=bool(r.get('roomScope')))
+                    for k,r in state['rooms'].items() if r['kind'] in lib['recipes']
+                    for page,obj in [locations.get(k,('',None))]}
         if not writing:
-            choices=[dict(id=k,name=x['name'],floor=x['floor']) for k,x in sheets.items()]
+            if request.args.get('check')=='1':return jsonify(version=revision())
+            choices=[dict(id=k,name=x['name'],floor=x['floor'],compare=bool(x.get('compare'))) for k,x in sheets.items()]
             return render_template('plan_takeoff.html',project=project,kind='builder',payload=dict(
-                sheet=sheet,sid=sid,choices=choices,version=revision(),floors=rooms.FLOORS,recipes=list(lib['recipes']),
+                sheet=sheet,sid=sid,choices=choices,spaces=room_list(),focus=focus,roomsUrl=url_for("room_home",pid=pid),version=revision(),floors=rooms.FLOORS,recipes=list(lib['recipes']),
                 measures=rooms.MEASURES,extra=sorted(tracing.EXTRA),guide=url_for('build_guide',pid=pid),
                 image=url_for('sheet_image',pid=pid,sid=sid) if sid else ''))
         if request.form.get('version')!=revision():return jsonify(error='Sheet or estimate changed elsewhere. Reload before saving.'),409
@@ -2457,13 +2499,22 @@ def plan_takeoff(pid):
                     sheets[ident].update(compare=sid,baselineLinks=sheet['links'],original=sheet['geom'],
                         before={k:dict(sell=snapshot(v)['sell'],area=snapshot(v)['area'],missing=snapshot(v)['missing']) for k,v in sheet['links'].items()})
                 rooms.store(db,pid,state)
-                return jsonify(url=url_for('plan_takeoff',pid=pid,sheet=ident))
+                return jsonify(url=url_for('plan_takeoff',pid=pid,sheet=ident,room=focus or None))
             if not sheet:abort(404)
             raw=request.form['geometry']
             if len(raw)>350000:raise ValueError('Limit sheet data to 350 KB.')
             geom=json.loads(raw)
             if action not in ('preview','save','sync'):abort(400)
             if sheet.get('compare') and action=='sync':abort(409)
+            original_version=revision()
+            if not sheet.get('compare'):
+                if any(o.get('place') for o in geom['shapes']):
+                    attached={e['data'].get('room_id') for e in entries(db,pid) if e['kind'] in ('spec','estimate')}
+                    for obj in geom['shapes']:
+                        ref=obj.get('place')
+                        if ref in state['rooms'] and ref not in placed and (ref in attached or state['rooms'][ref].get('applied')):
+                            state['rooms'][ref]['roomScope']=True
+                tracing.connect(state,sid,geom,lib)
             builder,links=tracing.project(state,sid,geom,lib)
             results=guide.previews(builder,defaults,catalog)
             previous=state.get('builder',dict(config={},drafts={}))
@@ -2479,14 +2530,20 @@ def plan_takeoff(pid):
                     selections=sum(l['selection'] for l in result['lines'] if not l['excluded']),
                     lines=[dict(name=l['name'],qty=l['qty'],unit=l['unit'],cost=l['total'],priced=l['price'] is not None,trade=l['trade'])
                            for l in result['lines'] if not l['excluded']])
+            existing_room=''
             if action=='sync':
                 if not links:raise ValueError('Trace a room or scope first.')
+                for key,ref in list(links.items()):
+                    if state['rooms'].get(ref,{}).get('roomScope'):
+                        existing_room=ref
+                        del links[key]
+                        builder['drafts'].pop(ref,None)
                 state['builder']=builder
                 sheet['links']=links
             if action!='preview':
                 sheet['geom']=geom
                 rooms.store(db,pid,state)
-            return jsonify(version=revision(),summary=overview,links=sheet['links'])
+            return jsonify(version=original_version if action=='preview' else revision(),summary=overview,links=sheet['links'],spaces=room_list(),reviewRoom=existing_room if not links else '')
         except (TypeError,ValueError,KeyError,AttributeError,IndexError,ArithmeticError) as e:
             return jsonify(error=str(e) if isinstance(e,ValueError) else 'Check the drawing inputs.'),422
 
