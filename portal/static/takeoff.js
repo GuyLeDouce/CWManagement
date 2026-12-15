@@ -337,9 +337,15 @@ function finish(){
 }
 $('finish').onclick=finish
 cv.onkeydown=e=>{if(e.key==='Escape')$('clear').click();if(e.key==='Enter')finish();if(e.key==='Backspace'){e.preventDefault();$('undo').click()}}
+cv.oncontextmenu=e=>e.preventDefault()
 cv.onpointerdown=e=>{
  cv.focus({preventScroll:true});cv.setPointerCapture(e.pointerId)
- if(tool==='Pan'||e.button===1){drag={pan:true,x:e.clientX-ox,y:e.clientY-oy};return}
+ if(tool==='Pan'||e.button===1||e.button===2){
+  e.preventDefault()
+  drag={pan:true,x:e.clientX-ox,y:e.clientY-oy,cursor:cv.style.cursor}
+  cv.style.cursor='grabbing'
+  return
+ }
  const p=coord(e)
  if(p[0]<0||p[1]<0||p[0]>sheet.width||p[1]>sheet.height)return
  const s=current()
@@ -413,7 +419,11 @@ cv.onpointermove=e=>{
  }else hover=snapped(e)
  draw()
 }
-cv.onpointerup=cv.onpointercancel=()=>{if(drag?.moved)changed();drag=null}
+cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=()=>{
+ if(drag?.pan)cv.style.cursor=drag.cursor
+ if(drag?.moved)changed()
+ drag=null
+}
 function panel(){
  shelf()
  $('metric').textContent=geom.scale?geom.scale.feet+' ft reference':'Scale required'
