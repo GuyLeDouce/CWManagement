@@ -3,6 +3,7 @@
 {% macro choice(key,label,items) %}<label>{{ label }}<select name="{{ key }}" required><option value="">Choose</option>{% for item in items %}<option {{ 'selected' if request.form.get(key)==item }}>{{ item }}</option>{% endfor %}</select></label>{% endmacro %}
 {% block body %}
 <div class="page-head"><h1>Company standards</h1><span>Management · Decisions 1–482</span></div>
+<p><a class="btn secondary" href="{{ url_for('workflow_register') }}">Workflow decisions · 1–162</a></p>
 <section class="card stack">
 <h2>Preliminary cost checks</h2>
 <p>Use consolidated quantities. These checks use the recorded defaults and leave project estimates unchanged.</p>

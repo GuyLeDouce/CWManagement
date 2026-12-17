@@ -1,0 +1,162 @@
+E|Lead conversion|Notify designated staff, flag duplicates, log consultations and files, create and track emailed proposals. Signing converts once, transfers records, invites clients and drafts the visit invoice. Retain lost leads separately.
+D|Lead profile|Keep website fields unchanged. Capture name, email, phone, address, start date, property types, scope and message. Add configurable internal fields, appointments, documents, follow-ups and history.
+A|Lead status|New, Contacted, Converted or Lost. Track proposal status independently.
+D|Consultation|Record date, method, attendees, configurable questions, meeting notes, files, budget, priorities, concerns, follow-ups and recommendation.
+D|Design proposal|Editable branded master and individual proposals with versioned PDFs, preview, expiry and reminders. Signing authorizes only the adjustable $1,500 visit. Separate $8,500 design approval includes two revisions, then $250/hour by default.
+D|Proposal delivery|Branded secure email link without registration. Mobile viewing, PDF, questions, decline, acknowledgements and signatures. After required signatures distribute signed copies, convert, invite and draft invoice.
+D|Site visit billing|Use signed fee and tax, Finance review and QuickBooks number. Notify clients, reconcile partial and full payments. Release the visit on full payment or documented authorized override.
+C|Visit scheduling|Cedar Winds offers available dates after clearance. Client selects a date.
+A|Site documentation|General notes, photos and uploaded documents stored in Design.
+B+D|Design authorization|Management manually initiates, customizes and publishes the selection. Include site summary, attachments, scope, fee, tax, revisions, hourly rate, timeline and terms. Proceed drafts invoice, decline closes with history, discussion notifies staff.
+A|Design payment|Full preliminary fee upfront before design starts.
+B|Design meeting|After payment the client selects an in-person meeting from Cedar Winds availability.
+D|Design brief|Optional configurable building, room, architectural, mechanical, budget and preference fields, sketches and notes populate editable preliminary settings.
+D|Drawing library|Split PDF packages, identify sheets, assign levels and buildings, calibrate, rotate, crop and align. Keep originals, revisions, prior takeoffs, visibility and active sheets.
+D|Preliminary takeoff|Combine measurements, assemblies, construction standards and allowances. Include catalog costs, fees and uncertainties. Keep Design results for comparison. Workflow 21 governs Build.
+D|Design presentation|Management reviews drawings, renderings, specs, area, quality, divisions, allowances, exclusions, uncertainties, range, taxes and remaining revisions. Client may approve, revise, discuss or discontinue.
+D|Revision requests|Drawing pins, comments, media and staff submissions grouped by area or division. Review costs and consolidate. Count one revision on client approval before redrawing. Preserve history.
+D|Revision pricing|Accept or reject individual changes. Recalculate net and total ranges. Show prior range, remaining revisions, extra design fees and preliminary nature before package approval.
+B|Extra revisions|Estimate hours and obtain approval at agreed hourly rate before extra work.
+D|Revised takeoff|Remeasure new drawings, retain applicable standards and site information. Preserve and compare earlier versions, flag discrepancies and prepare new presentation.
+Custom|Design to Build|Start Build from scratch with independent tracing, detailed specifications, quantities, pricing and review. Retain approved drawings, site records, correspondence and preliminary budget for comparison. No automatic estimate copying.
+D|Build stages|22 configurable stages with parallel editing, progress, live quantities, catalog links, validation, overrides and non-applicable sections.
+D|Stage dependencies|All stages accessible. Track prerequisites, recalculate dependencies, preserve overrides, flag affected work and require resolution or documented acknowledgement before publication.
+D|Connected drafts|Continuously generate internal estimate, scope, budget, specs, rooms, bids, schedule, labour and procurement drafts. Review before issue. Signed OFC freezes originals and activates working modules.
+D|Cost Catalog|Hierarchy by division, category, subcategory, item and cost type. Shared accounting mappings. Editable suppliers, SKU, coverage, yield, waste, prices, labour, media, history and bulk imports.
+D|Assemblies|Editable nested assemblies with conditional linked catalog components, waste, takeoff formulas, duplicate protection, project overrides and approved history.
+D|Formula editor|Visual and Excel-style references, conditional logic, conversions, rounding, limits, sample previews, explanations, validation, cycle detection and versioned overrides.
+B+D|Purchasing optimization|Estimate waste and purchasing units by line then optimize compatible products across rooms, stock lengths, offcuts, order minimums and deliveries. Apply waste once. Separate labour from purchased quantities.
+D|Purchasing savings|Management may adjust pricing before OFC signing. Afterwards efficiencies affect only internal budget and profitability. Treat approved client changes independently.
+D|Catalog updates|Review pre-signature price differences individually or in bulk. Preserve issued, signed and committed pricing. Forecast unpurchased changes internally after signing.
+D|Supplier pricing|Multiple vendor rates, product numbers, negotiated quotes, lead times, delivery, discounts, validity, history and independent estimating rates.
+D|Bid generation|Editable grouped draft packages from takeoff, catalog, specs and selections with scoped drawings, quantities, deadlines, recipients, revision history and release approval. Hide internal pricing.
+B|Bid access|Email secure package link for supplier response without registration.
+D|Bid formats|Choose unit, lump sum, grouped or PDF pricing per package. Include alternatives, freight, tax, lead time, expiry, exclusions and files. Configurable defaults.
+D|Bid review|Compare cost, scope, exclusions and delivery. Accept lines or packages, split awards, revise and preserve history. Price acceptance alone does not authorize purchases or award work.
+D|Accepted prices|Route by origin and stage to preliminary or draft estimates, internal forecasts, specs, selections, changes or pending amendments. Maintain history, optional catalog changes and approval gates.
+D|Construction specifications|Generate expandable specifications with scope, exclusions, pricing, linked costs, documents, bids, schedules and room overrides. Grey original, red draft, yellow pending, green approved, blue finalized.
+D|Pricing structure|Template defaults with project and component overrides for fixed, allowance, T&M, allowance plus T&M, unit, included, excluded or client supplied. Reconcile monthly with Finance.
+D|Room allowances|Allocate measured quantities per room. Allow shared selections and overrides. Remove overridden quantities from parent, preserve original and prevent duplicate charges.
+B|Room navigation|Room cards organized by floor open detailed finish lists.
+D|Room cards|Featured image, area, approval progress, status counts, original and revised allowances, difference, next deadline and outstanding action.
+D|Room workspace|Overview, drawings, notes, gallery, applicable expandable finish groups, financial details, documentation, bids, correspondence and history.
+D|Selection builder|Preserve original finish and allowance. Multiple products, variants, SKU, media, quantities, costs, bids, recommendations, notes, deadlines, multi-room scope and preview.
+D|Conditional choices|Nested required and optional compatible sub-options with independent pricing and media. Live adjustments, save progress and consolidate approval.
+D|Client prices|Show allowance, choices, adjustments, room and project totals, taxes and amount due. Hide supplier costs, labour rates, discounts, margins, profit and unshared quotes.
+D|Selection approval|Configurable confirmation or signature. Preserve signed details, mark approved, update budget and Client Request, notify staff and require amendment for later changes.
+B|Overages|Approved increases update working budgets immediately and are invoiced together monthly.
+A|Credits|Reduce the next scheduled draw. Keep separate from monthly overages.
+A|Purchase eligibility|Client approval immediately authorizes purchasing regardless of payment. Release remains a separate action.
+D|Purchasing queue|Group eligible items by supplier, stage and delivery. Optimize, check quotes, split orders, review and issue numbered POs. Track confirmations, backorders and deliveries.
+A + override|Purchase authority|All internal management by default. Individually configurable in user settings. No mandatory thresholds.
+D|PO confirmation|Email branded PDF and secure link. Capture pricing, availability, dates, substitutions and files or enter offline confirmations. Review discrepancies and notify scheduling.
+D|Receiving|Mobile partial receipts with photos, slips, discrepancies, returns, recipient, dates and site, shop, warehouse, supplier or custom location. Update inventory and Finance.
+D|Inventory|Track designated items, general and project stock, consumables, leftovers, returns, damaged and held materials. Reservations, transfers, minimums, scans, counts and history.
+A|Transfer value|Original purchase cost for all transfers. Adjust internal project costs without changing signed pricing.
+D|Material closeout|Reconcile returns, transfers, homeowner spares, warranty stock, consumption and disposal. Track credits, quantities, handover list and exceptions.
+D|Supplier invoices|Extract where possible, match purchase orders, quotes and receipts, split across projects and codes, detect discrepancies and duplicates, approve through Finance and reconcile with QuickBooks.
+D|Budget workspace|Original, adjusted, revised, committed, actual, remaining forecast, projected final and variance views. Drill down by division, item, room, supplier and phase. Export and preserve snapshots.
+D|Budget transfers|Authorized internal reallocation with reason, independent columns and history. Preserve original variances, signed values and client pricing.
+D|Project profitability|Forecast revenue, costs, margins, recovery, savings, productivity and risks. Snapshots, alerts, documented overrides and restricted comparisons.
+D|Company dashboard|Company financials, cash flow, outstanding commitments, Design and Build revenue, project comparisons, workloads, spending, filters and scheduled reports.
+D|Schedule generation|Generate editable activities from assemblies, labour, crew capacity, calendars, dependencies, inspections, procurement, contingencies and draws. Gantt, calendars, critical path, baseline and revisions.
+D|Resources|Company scheduling for crews, employees, trades, equipment, deliveries, inspections and absences. Flag conflicts and shortages. Allow reassignment and overrides.
+D|Employee workspace|Mobile My Day, assignments, work information, timeclock, job logs, photos, equipment requests, issues and progress suggestions. Limit access by project and role.
+D|Site Lead|Project-specific delegation of crew, task, time review, progress, safety, documentation, delivery, deficiency and RFI responsibilities.
+D|Daily logs|Draft from time, weather, work, deliveries, photos and employee contributions. Site Lead finalizes, PM reviews, management publishes selectively. Reminders, PDF and history.
+D|RFIs|Context-linked numbered requests, images, pins, priorities, assignments, deadlines, escalation, responses, acknowledgement, reopening and conversion to Client Requests.
+D|Site conditions|Document unexpected conditions, safety, stoppages, scope and pricing. Review responsibility, allowances, T&M, changes, professional input or emergency authorization and track actuals.
+D|Client changes|Client or staff requests from records or general form. Assess feasibility, existing orders, rework, alternatives and schedules before separate authorization.
+D|Formal Client Requests|Present original and revised scope, credits, charges, taxes, project and schedule impacts, controlled breakdowns, signatures and PDF. Update linked records after approval.
+D|Draws|PM verifies milestones before Finance drafts. Default 10/20/20/10/15/15%, PDI 10% less $10,000 and move-in $10,000. Deduct credits, prevent duplicates and bill overages separately.
+D|Client financials|Show signed OFC, approved changes, totals, invoices, payments, balances, future draws, uninvoiced overages, credits, taxes and separate pending decisions.
+B|Client schedule|Simplified major phases, anticipated dates and progress only.
+D|Weekly updates|Draft from project activity for management review. Select photos, activities, decisions, delays, appointments and milestones. Publish to portal, notify and archive PDF.
+D|Messaging|Central and contextual threads with email replies, files, assignments, reminders, internal privacy, search and action conversion.
+D|Documents|Standard folders, automatic categorization, contextual references, versions, previews, permissions and archives. Google Drive excluded by Workflow 107.
+D|Media|Chronological and contextual galleries, original files, annotations, concealed work, internal default, approved client publishing, marketing permission and handover download.
+D|Client home|Stage-specific dashboard prioritizes actions, financials, progress, team contacts, documents and recent activity.
+D|Management home|Configurable role widgets, priorities, assignments, alerts, personal filters and financial access.
+D|Notifications|In-app, email and push, priority, reminders, quiet hours, digests, escalation, deduplication, mandatory notices, preferences and history.
+D|Permissions|Configurable roles, multiple roles, project access, individual overrides, temporary delegation, role previews, revocation and history.
+C|Client authority|Separate accounts with one designated primary decision-maker for approvals. Other clients can view and discuss.
+D|Homeowner workspace|Permanent access to protected project records, maintenance, manuals, concealed work, warranty and future services.
+D|PDI|Generate room and specification checklists, inspection evidence, signatures and corrections. Trigger draw review and carry unresolved work into handover.
+D|Deficiencies|Central classifications, assignments, deadlines, costs, before and after photos, trade follow-up, verification, reopening and history.
+D|Handover|Financial and occupancy clearance, PDI, critical work, inventory, homeowner documents, orientation, keys, approvals, exceptions and possession date.
+D|Warranty|Configurable periods, Tarion milestones where applicable, eligibility, service requests, scheduling, responsibility, costs, recovery and billable conversion.
+D|Property history|Permanent property and client records with separately accounted projects, service requests and retained documentation.
+D|Small jobs|Simplified work orders, quote or T&M, approvals, scheduling, purchasing, labour, invoicing and independent profitability with project conversion.
+D|Templates|Reusable project and module templates with versions, defaults, preview and selective duplication excluding prior confidential and financial records.
+D|Project setup|Guided setup from signed proposal, lead and consultation. Assign team, templates and finance, initialize records and defer nonessential fields.
+C|Project identity|Surname and project location with manually assigned project number.
+D|Document numbers|Configurable prefixes, independent sequences, revisions, manual overrides, duplicate protection, PDF names and separate accounting numbering.
+C|Branding|Management edits headers, footers, colours and standard wording.
+D|Signatures|Typed or drawn signatures, acknowledgements, appropriate signers, secure links, identity, timestamp, IP, document verification, tamper evidence, signed PDF and audit trail.
+D|QuickBooks Desktop|Controlled two-way exchange. QuickBooks authoritative, reviewed postings, payment and cost imports, duplicate control, errors, history and manual fallback.
+D|Finance queue|Configurable approvals by transaction type, dashboard, bulk review, correction, resubmission and synchronization history.
+D|Accounting mappings|Inherited division and cost type mappings, Design and Build distinctions, overrides, bulk validation, Site Services exception and historical protection.
+D|Migration|Stage and review imports with previews, mapping, deduplication and rollback. Rebuild catalog and assemblies. Preserve accounting history and migrate selected projects.
+A|Test environment|Designated test projects within the live portal.
+D|Test controls|Test banner, isolation from reporting, accounting and external sending, simulated approvals, role switching, stages, realistic samples, module and project resets preserving company settings.
+D|Administration|Central and contextual settings, defaults, overrides, preferences, effective dates, impact preview and version history.
+A|Company changes|Apply company settings automatically to all projects. Preserve historical signed and posted records.
+D|Audit|Search by actor, project, time, values, record, files, financials, permissions, overrides and automated actions. Protect logs, export and restore eligible versions.
+D|Global search|Permission-filtered cross-module search, supported file contents, filters, partial matches, recent and saved results, direct links.
+D|Mobile|Installable PWA, camera, annotations, voice, signatures, scanning, push and selective offline records with synchronization and conflict handling.
+A|Google integration|Google Calendar only. No Drive, Gmail, Contacts or Google sign-in integration.
+A|Calendar direction|Portal to Google Calendar only. No incoming changes or availability imports.
+D|Navigation|Collapsible company sidebar, persistent toolbar, contextual project workspaces, favourites, full-screen working modes and mobile navigation.
+D|Project dashboard|Stage and permission-aware overview, operations, financials, recent activity and quick actions.
+D|Tasks|Manual, recurring and automated assignments with dependencies, checklists, contextual links, calendar, Kanban, reminders, escalation and history.
+D|Automation|Visual trigger, condition and action builder with delays, scopes, testing, cycle and duplicate checks, logs and version restoration.
+D|Reports|Standard and custom reports, formulas, charts, periods, filters, grouping, scheduled delivery, controlled Excel, CSV and PDF output.
+D|Estimating accuracy|Historical variance analysis with scope and cause separation. Recommend rates, waste and productivity changes subject to management approval.
+D|Variance causes|Classify probable causes with evidence, multiple contributors, management confirmation, thresholds and closeout review.
+D|Variance thresholds|Under $250 log, $250 highlight, $1,000 PM notification, $2,500 written explanation, $5,000 Operations review. Classify above 15% and over $500. Configurable and cumulative.
+D|Financial closeout|Reconcile balances, labour, bills, credits, inventory, changes, variances and QuickBooks. Finance and Operations sign off separately from possession. Snapshot and track later warranty costs.
+D|Archive|Searchable property and project library, protected financials, retained homeowner access, restoration, retention and historical comparisons.
+D|Recovery|Hourly 7 days, daily 30 days, weekly 12 weeks, monthly 24 months, annual configurable and pre-deployment 30 days. Independent encrypted backups, recovery tests and restoration.
+D|Authentication|Employee MFA, optional client MFA, revocable scoped links, trusted devices, inactivity controls, access revocation, login monitoring and recovery.
+D|Concurrent edits|Presence, independent edits, record protection, offline conflict comparison, resolution and protected transactions.
+D|Autosave|Draft recovery, undo, redo, drawing checkpoints and version restoration with protected approved records and formal financial reversals.
+D|Context menus|Context-sensitive actions, long press, keyboard and accessible alternatives, bulk actions, permissions and right-drag pan.
+D|Spreadsheets|Inline editing, keyboard, paste, fill, bulk adjustments, formulas, previews, filters, frozen columns, saved layouts and protected cells.
+D|Units|Imperial default with metric support, fractions, precise calculations, compatible conversion and distinct measurement and purchasing units.
+D|Calibration|Detect scales or calibrate known dimensions, confirm second dimension, detect axis discrepancies, support multiple scales, preserve and recalculate affected measurements.
+D|Drawing controls|Zoom to cursor, right-drag pan, context menus, shortcuts, precise snapping, numeric dimensions, layers and remembered views.
+D|Recognition|Suggest geometry, rooms, openings, notes, dimensions and fixtures. Review confidence, correct and confirm before estimating. Preserve manual edits.
+D|Shared geometry|One physical component with linked independent faces, rooms, openings and dependent quantities. Prevent duplicate charges.
+C|Footprint|Trace the outside finished siding or cladding face.
+D|Offsets|Derive offsets from construction layers with project defaults, wall overrides, corners and manual alignment.
+C|Fixed reference|Hold the foundation fixed when finishes change. Recompute other assembly offsets.
+D|Foundation verification|Independent tracing or footprint generation with mandatory foundation drawing verification. Verified foundation controls dependent geometry.
+D|Foundation types|Configurable project default plus segment, area and component overrides, each with distinct structural, pricing and labour requirements.
+A|Foundation default|ICF for preliminary estimates.
+C|Manufacturer|Amvic ICF.
+A|Concrete core|6 inch estimating default. Verify engineered dimensions.
+Custom|Wall height|9 feet 4 inches (112 inches) with section and elevation overrides.
+A + custom|Footings|20 × 8 inch continuous strips by default. Allow larger or different sections and individual pads.
+D|Pad placement|Detect, confirm, place, resize, duplicate and associate pads. Editable types and reinforcement. Check overlaps before consolidating.
+Custom|Forming lifecycle|Lumber with Fab-Form Fastfoot. Charge once, strip, reuse suitable boards for ICF bracing planking where verified and dispose afterwards.
+A + alternatives|Form lumber|2×4 SPF default, optional 2×6, 2×8, 2×10 or 2×12 by section.
+E|Rail stock|Optimize 8, 10, 12, 14 and 16 foot SPF stock.
+D|Rail waste|15% extra after accounting for joints.
+A + custom|Rails|One continuous rail per side. Allow 2 feet overlap at each inline joint.
+B|Stakes|2×2 wooden stakes.
+C|Stake length|24 inches.
+E|Stake spacing|48 inches on centre on both sides.
+E|Additional stakes|Configurable additions for corners, returns, joints, steps, ends and pads. Avoid duplicate positions.
+D|Stake waste|15% including additional stakes.
+B + custom|Stake packs|Pre-cut pointed stakes in bundles of 15. No fabrication labour.
+C|Stake price|$30 per bundle before taxes and markups. $2 per stake.
+B|Fastfoot width|62 inch fabric for standard continuous footings.
+D|Fabric joints|2 foot overlap per fabric joint.
+C|Fabric waste|10% after overlaps.
+B|Roll length|100 linear feet per roll, round up and reconcile inventory.
+B|Roll price|$200 per roll before taxes and markups.
+Custom|Crosspieces|1×3 strapping cut to length.
+E|Crosspiece spacing|48 inches on centre.
+A|Crosspiece length|Footing width plus 3 inches total, 1½ inches per side.
+Custom|Strapping stock|14 foot boards, optimize cuts including saw kerf.
+D|Crosspiece waste|15% additional strapping after cutting optimization.

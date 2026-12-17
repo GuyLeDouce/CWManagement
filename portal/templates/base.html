@@ -29,6 +29,8 @@
 <a class="backlink" href="{{ url_for('portfolio') }}">{{ icon('left') }} All projects</a>
 <div class="project-label"><strong>{{ project.name }}</strong><span>{{ project.phase }}</span></div>
 <nav aria-label="Project sections">
+{% if g.space=="design" and g.user.role not in ["field","shop","trade","vendor"] %}<a class="nav-item" href="{{ url_for("design_steps",pid=project.id) }}">{{ icon("schedule") }}Design steps</a>{% endif %}
+{% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item" href="{{ url_for("build_stages",pid=project.id) }}">{{ icon("estimate") }}Build stages</a>{% endif %}
 <a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id) }}">{{ icon('home') }}Overview</a>
 {% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item {{ "selected" if request.endpoint=="build_guide" }}" href="{{ url_for("build_guide",pid=project.id) }}">{{ icon("estimate") }}Project builder</a><a class="nav-item {{ "selected" if request.endpoint=="plan_takeoff" }}" href="{{ url_for("plan_takeoff",pid=project.id) }}">{{ icon("plan") }}Plan takeoff</a>{% endif %}
 {% if g.space=='build' and g.user.role not in ['trade','vendor'] %}<a class="nav-item {{ 'selected' if kind=='rooms' }}" href="{{ url_for('room_home',pid=project.id) }}">{{ icon('home') }}Rooms &amp; spaces</a>{% endif %}

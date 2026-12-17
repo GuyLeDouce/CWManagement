@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='takeoff.css') }}">
 <section id="takeoff" data-csrf="{{ csrf }}" data-payload="{{ payload|tojson|forceescape }}">
 <div class="pairline"><div><div class="breadcrumb">{{ project.name }} / Project builder</div><h1>Plan takeoff</h1></div>
-<div class="buttons"><a class="btn secondary" href="{{ payload.roomsUrl }}">Rooms &amp; spaces</a><a class="btn secondary" href="{{ payload.guide }}">Review drafts</a><button id="upload" class="btn">+ Add sheet</button></div></div>
+<div class="buttons"><a class="btn secondary" href="{{ url_for('footing_takeoff',pid=project.id) }}">Footings</a><a class="btn secondary" href="{{ payload.roomsUrl }}">Rooms &amp; spaces</a><a class="btn secondary" href="{{ payload.guide }}">Review drafts</a><button id="upload" class="btn">+ Add sheet</button></div></div>
 {% if not payload.sheet or not payload.sheet.compare %}<details class="card rollup" open><summary>Project rooms · {{ payload.spaces|length }}</summary><div class="pairline" id="roomShelf">
 {% for k,r in payload.spaces.items() %}<a href="{{ payload.roomsUrl }}?room={{ k }}">{{ r.floor }} · {{ r.name }}</a>{% else %}Trace a room to add it to Rooms &amp; spaces.{% endfor %}</div></details>{% endif %}
 <div id="say" role="status"></div>

@@ -198,7 +198,7 @@ def read_decimal(raw):
 
 def read_fields(db, kind, project, old=None):
     payload = dict(old or {})
-    for key, label, mode, options in fields_for(kind):
+    for key, label, mode, options in fields_for(kind)+(lead_fields(db) if kind=="lead" else []):
         value = read_text(key)
         if mode in {"money", "percent"}:
             value = integer_money(value)
@@ -970,6 +970,10 @@ def sign_proposal(db, project, row):
             raise ValueError("This revision no longer matches the active signed version.")
         update(db,prior,status="Replaced")
     row["data"]["accepted_at"] = now()
+    if snapshot["type"]=="Design Services Proposal" and snapshot["total"]>0 and not row["data"].get("replaces"):
+        previous=entries(db,project["id"],"invoice",space="design")
+        if not any(i["data"].get("site_proposal") and i["status"]!="Voided" for i in previous):
+            design_invoice(db,project["id"],"Site visit",snapshot["subtotal"],snapshot["tax"],site_proposal=row["id"])
     if snapshot["type"] == "Opinion of Forecasted Costs":
         db.run("UPDATE projects SET phase=? WHERE id=? AND phase=?", ("Pre-construction", project["id"], "Design"))
         for item in entries(db, project["id"], "schedule"):
@@ -1259,6 +1263,10 @@ def company(kind):
                     flash("Settings saved.", "success")
                     return redirect(url_for("company", kind=kind))
             rows = entries(db, kind=kind) if kind in {"lead", "template"} else []
+            extra=lead_fields(db) if kind=="lead" else []
+            if kind=='lead':
+                for lead in rows:
+                    lead["status"]={"Closed":"Lost","Qualified":"Contacted","Consultation booked":"Contacted"}.get(lead["status"],lead["status"])
             accounts = db.all("SELECT id,name,email,role,disabled FROM users ORDER BY name") if kind == "people" else []
             settings = settings_values(db)
             report = []
@@ -1276,10 +1284,20 @@ def company(kind):
     except ValueError as error:
         flash(str(error), "error")
         return redirect(url_for("company", kind=kind))
-    return render_template("company.html", kind=kind, rows=rows, accounts=accounts, fields=fields_for(kind),
+    return render_template("company.html", kind=kind, rows=rows, accounts=accounts, fields=fields_for(kind)+extra,extra=extra,
                            invitation=invitation, settings=settings, report=report, management=MANAGEMENT)
 
+def lead_fields(db):
+    return [(item["key"],item["label"],"textarea",()) for item in source(db,"lead_fields")]
+
 def company_record_change(db, kind, intent):
+    if kind=="lead" and intent=="configure":
+        require_role({"owner","operations","admin"})
+        labels=[s.strip() for s in read_text("labels",5000).splitlines() if s.strip()]
+        if len(labels)>40 or any(len(s)>80 for s in labels) or len(set(x.casefold() for x in labels))!=len(labels):
+            raise ValueError("Use up to 40 distinct field names, each up to 80 characters.")
+        records.save(db,"lead_fields",[dict(key="custom_"+records.version(label.casefold())[:20],label=label) for label in labels])
+        return
     identifier = read_text("id")
     if identifier:
         row = entry(db, identifier)
@@ -1302,13 +1320,13 @@ def company_record_change(db, kind, intent):
             row["data"]["project"] = identifier
             update(db, row, status="Converted")
             insert(db, identifier, "message", "Consultation notes", g.user["id"], status="Open", audience="management",
-                   body=row["body"])
+                   body=row["body"]+"\n"+"\n".join(label+" · "+str(row["data"][key]) for key,label,mode,_ in fields_for("lead")+lead_fields(db) if row["data"].get(key) and mode not in {"money","percent"}))
         elif intent == "stage" and kind == "lead":
             status = read_text("status")
-            if status not in {"New", "Contacted", "Consultation booked", "Qualified", "Closed"}:
+            if row["status"]=="Converted" or status not in {"New", "Contacted", "Lost"}:
                 abort(400)
             row["data"]["consult"] = read_text("consult")
-            row["data"]["lead_owner"] = g.user["name"]
+            row["data"]["stage_updated_by"] = g.user["name"]
             update(db, row, status=status)
     else:
         payload = read_fields(db, kind, None)
@@ -1356,6 +1374,8 @@ def website_lead():
     def clean(key, limit):
         return str(data.get(key) or "").strip()[:limit]
     name, email = clean("name", 180), clean("email", 254).lower()
+    if not name:
+        name=" ".join(x for x in (clean("first_name",90),clean("last_name",90)) if x)
     if not name or not valid_email(email):
         return jsonify(error="Valid name and email required"), 400
     reference = clean("reference", 120)
@@ -1365,9 +1385,15 @@ def website_lead():
         if reference:
             if any(row["data"].get("reference") == reference for row in entries(db, kind="lead")):
                 return jsonify(status="received"), 200
+        def checkboxes(key):
+            values=data.get(key)
+            return ", ".join(str(v) for v in values)[:350] if isinstance(values,list) else clean(key,350)
+        duplicate=any(r["data"].get("email","").lower()==email for r in entries(db,kind="lead"))
         insert(db, None, "lead", name, "website", status="New", body=clean("message", 12000),
-               data={"email": email, "phone": clean("phone", 80), "address": clean("address", 350),
-                     "source": "thebetterwaytobuild.com", "reference": reference})
+               data={"email": email, "phone": clean("phone", 80), "address": clean("address", 350) or clean("project_address",350),
+                     "source": "thebetterwaytobuild.com", "reference": reference,"possible_duplicate":duplicate,
+                     "property_type":checkboxes("property_type"),"scope":checkboxes("project_scope") or checkboxes("scope"),
+                     "desired_start":clean("desired_start",120) or clean("desired_start_date",120)})
     return jsonify(status="received"), 201
 
 @app.get("/how-to")
@@ -2674,3 +2700,208 @@ def standards():
             flash('Check the quantities and select the applicable options.', 'error')
     return render_template('standards.html',rows=rows,sections=SECTIONS.values(),floors=FLOORS,
                            roofs=ROOFS,section=section,result=result)
+
+from . import workflow
+
+@app.get('/standards/workflows')
+def workflow_register():
+    require_role(FINANCE)
+    term=request.args.get('q','').strip().lower()
+    group=request.args.get('group','')
+    rows=[r for r in workflow.RULES if (not group or r['group']==group) and
+          (str(r['n'])==term if term.isdigit() else term in (r['title']+' '+r['body']).lower())]
+    return render_template('workflow.html',rows=rows,groups=workflow.GROUPS.values(),group=group)
+
+@app.route('/p/<pid>/build-stages',methods=['GET','POST'])
+def build_stages(pid):
+    require_role(FINANCE)
+    if g.space!='build':abort(404)
+    with database(write=request.method=='POST') as db:
+        project=project_access(db,pid)
+        if request.method=='POST':db.lock(pid)
+        state=rooms.get(db,pid)
+        stages=state.get('stages',{})
+        version=records.version(stages)
+        if request.method=='POST':
+            if request.form.get('version')!=version:abort(409,'Review the latest stage changes.')
+            for i in range(1,len(workflow.STAGES)+1):
+                key=str(i)
+                status=read_text('status'+key)
+                note=read_text('note'+key,500)
+                if status not in ('Open','In progress','Review','Complete','N/A'):abort(400)
+                old=stages.get(key,{})
+                if status!=old.get('status','Open') or note!=old.get('note',''):
+                    stages[key]=dict(status=status,note=note,by=g.user['name'],at=now())
+            state['stages']=stages
+            rooms.store(db,pid,state)
+            return redirect(url_for('build_stages',pid=pid))
+        total=sum(r['data']['cost'] for r in entries(db,pid,'estimate'))
+        done=sum(v['status'] in ('Complete','N/A') for v in stages.values())
+        return render_template('stages.html',project=project,stages=stages,names=workflow.STAGES,
+                               version=version,total=total,done=done)
+
+@app.route('/p/<pid>/footings',methods=['GET','POST'])
+def footing_takeoff(pid):
+    require_role(FINANCE)
+    if g.space!='build':abort(404)
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:db.lock(pid)
+        state=rooms.get(db,pid)
+        shapes=workflow.sources(state)
+        saved=state.get('footings',{})
+        plan=saved.get('plan')
+        existing=next((r for r in entries(db,pid,'estimate') if r['data'].get('footing_package')),None)
+        version=records.version([saved,shapes,existing])
+        action=read_text('action') if writing else ''
+        if writing and request.form.get('version')!=version:
+            abort(409,'Drawing, pricing or estimate changed. Reload before saving.')
+        prices=saved.get('prices',{}).copy()
+        if writing:
+            try:
+                if action=='save':
+                    plan=workflow.read(request.form,shapes)
+                elif action not in ('prices','apply') or not plan:abort(400)
+            except (ValueError,TypeError,OverflowError):
+                abort(400,'Check run length, dimensions, stakes and drawing references. Use each trace only once.')
+        result=None
+        stamp=None
+        total=0
+        lines=[]
+        missing=[]
+        if plan:
+            try:
+                result=workflow.estimate(plan,shapes)
+            except ValueError:
+                if writing:abort(400,'Review missing traces, stake counts and cut lengths.')
+                flash('Review or replace missing traces and save to recalculate.','error')
+            if result:
+                stamp=records.version([plan,result,[shapes.get(x['ref']) for x in plan['runs']]])
+                for line in result['lines']:
+                    k=line['key']
+                    if action in ('prices','apply'):
+                        val=read_text('price'+k)
+                        try:
+                            if val and not 0<integer_money(val)<=100000000:raise ValueError
+                        except ValueError:abort(400,'Enter a positive price or leave it pending.')
+                        prices[k]=val
+                    val=prices.get(k,line['default'])
+                    line['rate']=val if val is not None else ''
+                    if not val:
+                        missing.append(line['name'])
+                        continue
+                    rate=integer_money(val)
+                    cost=int((Decimal(line['quantity'])*rate).quantize(Decimal('1'),rounding='ROUND_HALF_UP'))
+                    line['amount']=cost
+                    total+=cost
+                    lines.append(dict(name=line['name'],quantity=line['quantity'],price=rate,total=cost,
+                        unit=line['unit'],code='',catalog_id='',cost_type='Material',note='Footing takeoff',formula=''))
+        if writing:
+            if action=='apply':
+                if any(str(saved.get('prices',{}).get(l['key'],l['default']))!=str(l['rate']) for l in result['lines']):
+                    abort(409,'Save changed prices and review the new total first.')
+                if missing or not request.form.get('verify') or saved.get('stamp')!=stamp:
+                    abort(409,'Save the current drawing measurements, confirm quantities and enter all unit prices first.')
+                if existing or project.get('construction_authorized') or any(r['status'] not in ('Draft','Voided','Replaced') for r in entries(db,pid,'proposal')):
+                    abort(409,'Already added or proposal protected. Review the estimate worksheet.')
+                defaults=project_defaults(db,pid)
+                data=dict(footing_package=True,category='Foundation',lines=lines,pricing=defaults['pricing'],
+                          rate=defaults['rate'],verified_by=g.user['name'],verified_at=now(),snapshot=stamp)
+                calculate(data)
+                insert(db,pid,'estimate','Footings · forming materials and net concrete',g.user['id'],data=data)
+                flash('Added one draft cost group. Review codes, labour and other scope in the worksheet.','success')
+            if action=='save':
+                saved['stamp']=stamp
+            saved.update(plan=plan,prices=prices,by=g.user['name'],at=now())
+            state['footings']=saved
+            rooms.store(db,pid,state)
+            return redirect(url_for('footing_takeoff',pid=pid))
+        return render_template('footings.html',project=project,shapes=shapes,plan=plan or dict(cfg=workflow.DEFAULTS,runs=[{}]),
+            rails=workflow.RAILS,result=result,version=version,existing=existing,total=total,missing=missing,
+            stale=stamp!=saved.get('stamp'),saved=saved)
+
+def design_invoice(db,pid,title,amount,tax,**refs):
+    line=dict(title=title,amount=amount,tax=tax,total=amount+tax)
+    return insert(db,pid,'invoice',title,g.user['id'],data=dict(space='design',kind='Design',
+        period=now()[:10],lines=[line],total=amount+tax,adjustments=[],**refs))
+
+@app.route('/p/<pid>/design-steps',methods=['GET','POST'])
+def design_steps(pid):
+    from datetime import datetime
+    require_role(MANAGEMENT|{'client'})
+    g.space='design'
+    staff=g.user['role'] in MANAGEMENT
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:db.lock(pid)
+        state=rooms.get(db,pid)
+        flow=state.get('design_flow',{})
+        clients=[c for c in people(db,pid) if c['role']=='client']
+        primary=flow.get('primary',clients[0]['id'] if len(clients)==1 else '')
+        active=any(c['id']==primary for c in clients)
+        decision=active and primary==g.user['id']
+        invoices=entries(db,pid,'invoice',space='design')
+        proposal=next((p for p in entries(db,pid,'proposal',space='design') if p['status']=='Signed'
+                       and p['data'].get('type')=='Design Services Proposal'),None)
+        visit=next((i for i in invoices if i['data'].get('site_proposal') and i['status']!='Voided'),None)
+        design=next((i for i in invoices if i['id']==flow.get('invoice')),None)
+        def paid(i):
+            return bool(i and i['status']=='Reconciled' and i['data']['posted_total']==i['data']['total']
+                and i['data'].get('payments',0)+i['data'].get('qb_credit',0)>=i['data']['total'])
+        released=bool(proposal and (not proposal['data']['snapshot']['total'] or paid(visit) or flow.get('override')))
+        ready=paid(design)
+        phase='meeting' if ready else 'visit' if released and not flow.get('completed') else ''
+        version=records.version([flow,proposal,visit,design,primary])
+        if writing:
+            if read_text('version')!=version:abort(409,'Status changed. Refresh before continuing.')
+            action=read_text('action')
+            if action=='primary' and g.user['role'] in FINANCE and not flow.get('invoice'):
+                if read_text('primary') not in [c['id'] for c in clients]:abort(400)
+                flow['primary']=read_text('primary')
+            elif action=='override' and g.user['role'] in {'owner','operations'} and proposal and not released:
+                if not read_text('reason'):abort(400)
+                flow['override']=dict(reason=read_text('reason'),by=g.user['name'],at=now())
+            elif action=='offer' and staff and phase and not flow.get(phase):
+                try:
+                    slots=[datetime.strptime(v,'%Y-%m-%dT%H:%M').isoformat(timespec='minutes')
+                           for v in request.form.getlist('slot') if v]
+                except ValueError:abort(400)
+                if not slots or len(slots)>5 or min(slots)<=now()[:16]:abort(400,'Offer future times.')
+                flow[phase+'_slots']=sorted(set(slots))
+            elif action=='book' and decision and phase and not flow.get(phase):
+                slot=read_text('slot')
+                if slot not in flow.get(phase+'_slots',[]) or slot<=now()[:16]:abort(409)
+                flow[phase]=slot
+            elif action=='complete' and staff and released and not flow.get('completed'):
+                if not read_text('notes'):abort(400)
+                flow.update(notes=read_text('notes'),completed=now())
+            elif action in ('draft','publish') and staff and flow.get('completed') and flow.get('status','Draft') in ('Draft','Discussion'):
+                try:
+                    fee=integer_money(read_text('fee'))
+                    tax=integer_money(read_text('tax'))
+                    hourly=integer_money(read_text('hourly'))
+                    included=workflow.count(read_text('included'),100)
+                    if fee<=0 or hourly<0 or not 0<=tax<=10000:raise ValueError
+                except ValueError:abort(400,'Check pricing and revision count.')
+                if action=='publish' and (not active or not read_text('scope')):abort(400,'Choose the primary client and enter a scope.')
+                flow.update(fee=fee,tax=tax,hourly=hourly,included=included,scope=read_text('scope'),
+                    timeline=read_text('timeline'),summary=read_text('summary'),terms=read_text('terms'),
+                    status='Pending' if action=='publish' else 'Draft')
+            elif action in ('Proceed','Discussion','Decline') and decision and flow.get('status')=='Pending':
+                flow['status']=action
+                flow['response']=read_text('response')
+                if action=='Proceed':
+                    flow['invoice']=design_invoice(db,pid,'Preliminary design',flow['fee'],prorate(flow['fee'],flow['tax']),
+                        preliminary=True,authorized_by=primary,authorized_at=now())
+            elif action=='brief' and staff and ready:
+                flow['brief']={k:read_text(k,3000) for k in ('building','rooms','finishes','systems','preferences','budget','notes_brief')}
+            else:abort(403)
+            flow.setdefault('history',[]).append(dict(action=action,by=g.user['name'],at=now()))
+            state['design_flow']=flow
+            rooms.store(db,pid,state)
+            return redirect(url_for('design_steps',pid=pid))
+        return render_template('design_steps.html',project=project,flow=flow,primary=primary,decision=decision,
+                clients=clients,staff=staff,proposal=proposal,visit=visit,design=design,released=released,ready=ready,
+                version=version,phase=phase,at=now()[:16],tax_due=prorate(flow.get('fee',850000),flow.get('tax',1300)))

@@ -79,7 +79,12 @@ AMOUNT = field("amount", "Amount before tax", "money")
 COMPANY_FIELDS = {
     "lead": [field("email", "Email", "email"), field("phone", "Phone"), field("address", "Property address"),
              field("consult", "Free consultation", "datetime-local"),field("lake","Lake"),field("township","Township"),
-             field("scope","Project type"),field("area","Approximate square footage"),field("revenue","Estimated revenue","money"),
+             field("scope","Project scope"),field("property_type","Property type"),field("desired_start","Desired start"),
+             field("contacts","Other decision-makers"),field("billing","Billing address"),field("ownership","Ownership and legal description"),
+             field("survey","Survey and assessment roll"),field("site","Existing structures, access and conditions","textarea"),
+             field("attendees","Consultation attendees"),field("location","Meeting method or location"),
+             field("criteria","Building criteria and preferences","textarea"),field("concerns","Internal concerns and recommendation","textarea"),
+             field("lost_reason","Reason lost"),field("area","Approximate square footage"),field("revenue","Estimated revenue","money"),
              field("probability","Probability","percent"),field("sale","Estimated close","date"),field("next","Next activity"),field("followup","Follow-up date","date")],
     "template": [field("template_type", "Template type", "select", "Project", "Design proposal", "Construction OFC", "Cost catalog", "Specs & selections", "Schedule"),
                  field("categories", "Categories or sections, one per line", "textarea"),
@@ -125,10 +130,10 @@ FIELDS = {
     "inventory": [field("quantity", "Quantity on hand", "integer"), field("unit", "Unit"), field("location", "Storage location")],
 }
 
-DESIGN_OUTLINE = """01 Introduction and service authorization
+DESIGN_OUTLINE = """01 Signing authorizes the site visit only. Preliminary design requires separate approval.
 02 Site visit and information gathering
-03 Initial design and budget presentation
+03 Preliminary design and budget presentation · $8,500 before tax, payable in full after separate approval and before design starts.
 04 Design review and budget impact
-05 Design revisions and review, up to three rounds as needed
+05 Two additional design revisions included. Further revisions require advance approval of estimated hours at $250 per hour.
 06 Final design presentation and sign-off
 07 Construction OFC preparation and review"""

@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% macro token() %}{{ shield() }}<input type="hidden" name="version" value="{{ version }}">{% endmacro %}
+{% block body %}
+<div class="page-head"><h1>Design steps</h1><a class="btn secondary" href="{{ url_for('module',pid=project.id,kind='proposal') }}">Proposals</a></div>
+<div class="stack" data-version="{{ version }}">
+{% if staff and g.user.role in ['owner','operations','pm','finance'] and not flow.invoice %}
+<section class="card"><form method="post" class="pair">{{ token() }}<label>Primary decision-maker<select name="primary" required><option value="">Choose a client</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if primary==c.id }}>{{ c.name }}</option>{% endfor %}</select></label><button class="btn secondary" name="action" value="primary">Save decision-maker</button></form></section>{% endif %}
+<section class="card"><h2>1 · Site visit</h2>
+{% if not proposal %}<p>Awaiting signed Design Services Proposal.</p>
+{% elif not released %}<p>Awaiting site visit payment confirmation.</p>
+{% if g.user.role in ['owner','operations'] %}<form method="post" class="stack">{{ token() }}<label>Reason for releasing the visit before payment<input required name="reason"></label><button class="btn secondary" name="action" value="override">Authorize exception</button></form>{% endif %}
+{% elif flow.completed %}<p>Completed {{ flow.completed[:10] }}</p>
+{% else %}<p>Released for scheduling.</p>{% endif %}
+{% if flow.visit %}<p>Site appointment · {{ flow.visit|replace('T',' ') }} ET</p>{% endif %}
+{% if staff and visit %}<a href="{{ url_for('detail',pid=project.id,identifier=visit.id) }}">Review site invoice</a>{% endif %}
+{% if staff and flow.notes %}<p>Internal visit notes · {{ flow.notes }}</p>{% endif %}
+{% if staff and flow.override %}<p>Override by {{ flow.override.by }} · {{ flow.override.reason }}</p>{% endif %}
+</section>
+{% if phase and not flow.get(phase) %}
+<section class="card"><h2>{{ 'Site visit' if phase=='visit' else 'In-person design meeting' }} availability</h2>
+{% if staff %}<form class="stack" method="post">{{ token() }}<p>Offer up to five dates in Eastern time.</p>
+{% for i in range(5) %}<label>Option {{ i+1 }}<input type="datetime-local" name="slot" min="{{ at }}" value="{{ flow.get(phase+'_slots',[])[i] }}"></label>{% endfor %}
+<button class="btn" name="action" value="offer">Publish availability</button></form>
+{% elif decision and flow.get(phase+'_slots') %}<form class="stack" method="post">{{ token() }}
+{% for t in flow[phase+'_slots'] if t>at %}<label><input type="radio" name="slot" value="{{ t }}" required> {{ t|replace('T',' ') }} ET</label>{% endfor %}
+<button class="btn" name="action" value="book">Confirm appointment</button></form>
+{% else %}<p>Available times will be shown to the primary client.</p>{% endif %}</section>
+{% endif %}
+{% if staff and released and not flow.completed %}
+<section class="card"><form method="post" class="stack">{{ token() }}<label>Internal visit notes<textarea name="notes" required></textarea></label><p>Use Files and Photos for supporting documents.</p><button class="btn" name="action" value="complete">Mark visit complete</button></form></section>
+{% endif %}
+{% if flow.completed %}
+<section class="card stack"><h2>2 · Preliminary design</h2>
+{% if flow.response %}<p>Client message · {{ flow.response }}</p>{% endif %}
+{% if staff and flow.get('status','Draft') in ['Draft','Discussion'] %}
+<form class="stack" method="post">{{ token() }}
+{% for k,l in [('summary','Introduction and shared visit summary'),('scope','Design scope'),('timeline','Anticipated timeline'),('terms','Terms and conditions')] %}<label>{{ l }}<textarea name="{{ k }}">{{ flow.get(k,'') }}</textarea></label>{% endfor %}
+<div class="two-col">{% for k,label,v in [('fee','Fee before tax ($)',850000),('tax','Tax (%)',1300),('hourly','Additional revisions ($/hour)',25000)] %}
+<label>{{ label }}<input required type="number" step=".01" min="0" name="{{ k }}" value="{{ flow.get(k,v)/100 }}"></label>{% endfor %}
+<label>Included revisions<input type="number" min="0" required name="included" value="{{ flow.get('included',2) }}"></label></div>
+<p>Check the figures against the signed proposal before sharing. Full payment is required before the design meeting.</p>
+<div><button class="btn secondary" name="action" value="draft">Save privately</button> <button class="btn" name="action" value="publish">Publish to client</button></div></form>
+{% elif flow.status in ['Pending','Proceed','Discussion','Decline'] %}
+<p>{{ flow.summary }}</p><p>{{ flow.scope }}</p><p>{{ flow.timeline }}</p><p>{{ flow.terms }}</p>
+<p>{{ flow.included }} revisions included. Extra revisions require advance authorization at {{ money(flow.hourly) }}/hour.</p>
+<strong>{{ money(flow.fee) }} + {{ money(tax_due) }} tax = {{ money(flow.fee+tax_due) }} payable in full before design begins.</strong>
+<p>Response · {{ flow.status }}</p>
+{% if decision and flow.status=='Pending' %}<form class="stack" method="post">{{ token() }}<label>Comments<textarea name="response"></textarea></label><div>
+<button class="btn" name="action" value="Proceed">Authorize preliminary design</button> <button class="btn secondary" name="action" value="Discussion">Request discussion</button> <button class="btn secondary" name="action" value="Decline">Decline</button></div></form>{% endif %}
+{% else %}<p>Awaiting design invitation.</p>{% endif %}
+{% if staff and design %}<a href="{{ url_for('detail',pid=project.id,identifier=design.id) }}">Review preliminary design invoice</a>{% endif %}</section>
+{% endif %}
+{% if ready %}<section class="card"><h2>3 · Design meeting</h2><p>{{ flow.get('meeting','Awaiting appointment')|replace('T',' ') }}</p>
+{% if staff %}<form class="stack" method="post">{{ token() }}{% for k,l in [('building','Building size, levels, architecture and foundation'),('rooms','Required rooms and spaces'),('finishes','Interior and exterior finishes'),('systems','Mechanical and heating'),('preferences','Client priorities and special features'),('budget','Budget expectations'),('notes_brief','Notes and outstanding decisions')] %}<label>{{ l }}<textarea name="{{ k }}">{{ flow.get('brief',{}).get(k,'') }}</textarea></label>{% endfor %}<button class="btn" name="action" value="brief">Save internal brief</button></form>{% endif %}</section>{% endif %}
+{% if staff %}<details class="card"><summary>Design activity</summary>{% for event in flow.get('history',[])|reverse %}<p>{{ event.at }} · {{ event.by }} · {{ event.action }}</p>{% endfor %}</details>{% endif %}
+</div>{% endblock %}

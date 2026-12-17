@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="page-head"><h1>Build stages</h1><a href="{{ url_for('workflow_register') }}">Workflow decisions</a></div>
+<section class="card stack">
+<h2>{{ done }} of 22 reviewed or skipped · {{ money(total) }} direct cost</h2>
+<progress max="22" value="{{ done }}"></progress>
+<p>Track Build separately from Design. Changing this checklist does not publish work or approve the OFC.</p>
+<div><a class="btn secondary" href="{{ url_for('plan_takeoff',pid=project.id) }}">Plan takeoff</a> <a class="btn" href="{{ url_for('footing_takeoff',pid=project.id) }}">Footings</a> <a class="btn secondary" href="{{ url_for('build_guide',pid=project.id) }}">Project builder</a> <a class="btn secondary" href="{{ url_for('worksheet',pid=project.id) }}">Worksheet</a></div>
+<form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+{% for label in names %}{% set r=stages.get(loop.index|string,{}) %}
+<div class="two-col"><label>{{ loop.index }} · {{ label }}<select name="status{{ loop.index }}">{% for s in ['Open','In progress','Review','Complete','N/A'] %}<option {{ 'selected' if s==r.status }}>{{ s }}</option>{% endfor %}</select></label>
+<label>Review notes {{ r.by }} {{ r.at }}<input name="note{{ loop.index }}" maxlength="500" value="{{ r.note }}"></label></div>
+{% endfor %}<button class="btn">Save stage review</button></form></section>{% endblock %}

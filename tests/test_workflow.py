@@ -23,6 +23,115 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_lead_questions(self):
+        c=self.login('owner@example.test','owner-test-password')
+        self.post(c,'/company/lead',dict(intent='configure',labels='Road access\nDock location'))
+        page=c.get('/company/lead').text
+        self.assertIn('Dock location',page)
+        for ref in ('newlead1','newlead2'):
+            r=c.post('/api/website/leads',headers={'Authorization':'Bearer test-intake-key'},
+                json=dict(first_name='June',last_name='Green',email='juneg@example.test',project_scope=['Tear Down','New Build'],
+                          property_type=['Waterfront'],desired_start='1 Year',reference=ref))
+            self.assertEqual(r.status_code,201)
+        page=c.get('/company/lead').text
+        for phrase in ['June Green','Tear Down, New Build','Waterfront','Check duplicate email','1 Year']:
+            self.assertIn(phrase,page)
+        self.post(c,'/company/lead',dict(intent='configure',labels=''))
+
+    def test_design_workflow(self):
+        import re
+        owner=self.login("owner@example.test","owner-test-password")
+        path=self.post(owner,'/projects',dict(name='Design steps',closeout='10000')).location
+        pid=path.split('/')[-1]
+        with database(write=True) as db:
+            user=uid()
+            db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                   (user,'design@steps.test','Homeowner','client',generate_password_hash('member-test-password')))
+            db.run("INSERT INTO members VALUES(?,?)",(pid,user))
+        client=self.login('design@steps.test')
+        self.assertEqual(client.get('/standards/workflows').status_code,403)
+        self.assertEqual(client.get(path+'/footings').status_code,403)
+        proposal=self.post(owner,path+'/t/proposal/new?space=design',dict(title='Design',type='Design Services Proposal',
+                          signatures='1',tax='13',fee='1500')).location.split("?")[0].split('/')[-1]
+        self.act(owner,pid,proposal,'issue')
+        self.act(client,pid,proposal,'sign',confirm_signature='yes')
+        url=path+'/design-steps'
+        def step(c,action,expected=302,**values):
+            version=re.search('data-version="(.*?)"',owner.get(url).text)[1]
+            return self.post(c,url,dict(action=action,version=version,**values),expected)
+        def pay(ref,amount):
+            with database() as db:
+                invoice=next(r for r in entries(db,pid,'invoice',space='design') if r['status']=='Draft')
+                self.assertEqual(invoice['data']['total'],amount*100)
+            self.post(owner,path+'/invoices/'+invoice['id']+'/reconcile',dict(reference=ref,amount=str(amount),payments=str(amount)))
+        step(owner,'offer',403,slot='2039-01-01T12:00')
+        pay('visit-01',1695)
+        step(owner,'offer',slot='2039-01-01T12:00')
+        step(client,'book',slot='2039-01-01T12:00')
+        step(owner,'complete',notes='private observation')
+        step(owner,'publish',fee='8500',tax='13',hourly='250',included='2',scope='Initial concept')
+        self.assertNotIn('private observation',client.get(url).text)
+        self.assertIn('Initial concept',client.get(url).text)
+        step(client,'Proceed')
+        step(client,'Proceed',403)
+        step(owner,'brief',403)
+        pay('prelim-01',9605)
+        step(owner,'brief',building='custom project')
+        self.assertIn('custom project',owner.get(url).text)
+        self.assertNotIn('custom project',client.get(url).text)
+
+    def test_workflow_register_footings(self):
+        import re
+        from portal.workflow import RULES,STAGES
+        self.assertEqual(len(RULES),162)
+        self.assertEqual(len(STAGES),22)
+        self.assertEqual([RULES[i-1]['answer'] for i in (11,21,49,107,108,162)],['A','Custom','A','A','A','D'])
+        c=self.login("owner@example.test","owner-test-password")
+        self.assertIn("162 of 162",c.get("/standards/workflows").text)
+        self.assertIn("crosspiece",c.get("/standards/workflows?q=162").text.lower())
+        path=self.post(c,"/projects",dict(name="Footing trial",closeout="10000")).location
+        def token(url):
+            return re.search('name="version" value="(.*?)"',c.get(url).text)[1]
+        stage=path+'/build-stages'
+        fields={'status'+str(i):'Open' for i in range(1,23)}
+        self.post(c,stage,{**fields,'status4':'Complete','version':token(stage)})
+        self.assertIn('1 of 22',c.get(stage).text)
+        url=path+'/footings'
+        self.assertEqual(c.get(url+'?space=design').status_code,404)
+        initial=token(url)
+        self.post(c,url,dict(action='save',key='1',version=initial,length1='100'))
+        self.post(c,url,dict(action='save',key='1',version=initial,length1='120'),409)
+        page=c.get(url).text
+        self.assertIn('26 × 23.0',page)
+        self.assertIn('2 ROLL',page)
+        self.assertIn('224.0',page)
+        self.assertIn('Pricing incomplete',page)
+        fields={key:'20' for key in re.findall('name="(price[^"]+)"',page)}
+        self.post(c,url,dict(action='prices',version=token(url),**fields))
+        self.post(c,url,dict(action='apply',version=token(url),verify='on',**fields))
+        self.post(c,url,dict(action='apply',version=token(url),verify='on',**fields),409)
+        self.assertIn('Footings',c.get(path+'/worksheet').text)
+        with database() as db:
+            rows=entries(db,path.split('/')[-1],'estimate')
+            self.assertEqual(len(rows),1)
+            self.assertGreater(rows[0]['data']['cost'],0)
+
+    def test_footing_geometry(self):
+        from portal.workflow import sources,estimate,read
+        from werkzeug.datastructures import MultiDict
+        geom=dict(scale=dict(points=[[0,0],[100,0]],feet=10),shapes=[
+            dict(id='p',kind='Area takeoff',name='Pad',points=[[0,0],[30,0],[30,40],[0,40]])])
+        traces=sources(dict(drawings={'d':dict(width=100,height=100,name='Foundation',geom=geom)}))
+        form=MultiDict(dict(key='1',ref1='d/p',mode1='Pad',depth1='12',pads1='2'))
+        result=estimate(read(form,traces),traces)
+        self.assertEqual(result['concrete'],.68)
+        self.assertEqual(result['boards'],0)
+        self.assertEqual(result['fabric'],0)
+        form=MultiDict(dict(key='1',length1='200',width1='20'))
+        result=estimate(read(form,{}),{})
+        self.assertEqual(result['fabric'],224.4)
+        self.assertEqual(result['boards'],8)
+
     def test_labour(self):
         c=self.login("owner@example.test","owner-test-password")
         path=self.post(c,"/projects",dict(name="Labour",closeout="10000")).location

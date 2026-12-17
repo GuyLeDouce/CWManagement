@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% macro number(name,label,value,step="any") %}<label>{{ label }}<input type="number" min="0" step="{{ step }}" name="{{ name }}" value="{{ value }}" required></label>{% endmacro %}
+{% macro segment(i,r) %}
+<fieldset class="card stack">
+<input type="hidden" name="key" value="{{ i }}">
+<div class="pair"><label>Section name<input name="name{{ i }}" value="{{ r.name }}" placeholder="West foundation"></label>
+<label>Geometry<select name="mode{{ i }}"><option>Strip</option><option {{ 'selected' if r.mode=='Pad' }}>Pad</option></select></label></div>
+<label>Saved measurement<select name="ref{{ i }}"><option value="">Manual dimensions</option>
+{% if r.ref and r.ref not in shapes %}<option selected value="{{ r.ref }}">Missing trace · replace this reference</option>{% endif %}
+{% for k,s in shapes.items() %}<option value="{{ k }}" {{ 'selected' if r.ref==k }}>{{ s.label }} · {{ s.length }} LF{% if s.closed %} · {{ s.area }} SF{% endif %}</option>{% endfor %}</select></label>
+<div class="two-col">{{ number('length'~i,'Manual length (ft) · ignored for traces',r.get('length',0)) }}
+{{ number('width'~i,'Width (in) · ignored for traced pads',r.get('width',20)) }}
+{{ number('depth'~i,'Footing thickness (in)',r.get('depth',8)) }}
+<label>SPF rail size<select name="rail{{ i }}">{% for size in rails %}<option {{ 'selected' if r.rail==size }}>{{ size }}</option>{% endfor %}</select></label>
+{{ number('core'~i,'Amvic core (in) · reference',r.get('core',6)) }}
+{{ number('height'~i,'Wall height (in) · 112 = 9′ 4″',r.get('height',112)) }}</div>
+<details><summary>Steps, additional corners, stake deductions and pad copies</summary>
+<p>Trace vertices count as corners. Enter only additional corners. Deduct extra stakes already covered by standard positions. Pads use their perimeter for rail lengths and do not include strip fabric or crosspieces.</p>
+<div class="two-col">{{ number('steps'~i,'Step transitions',r.get('steps',0),1) }}
+{{ number('corners'~i,'Extra corners',r.get('corners',0),1) }}
+{{ number('deduct'~i,'Overlapping additional stakes',r.get('deduct',0),1) }}
+{{ number('pads'~i,'Identical pads',r.get('pads',1),1) }}
+{{ number('padstakes'~i,'Override stakes per pad · 0 = calculated',r.get('padstakes',0),1) }}</div>
+<label>Drawing or reinforcement reference<input name="note{{ i }}" value="{{ r.note }}"></label></details>
+<label class="checkbox"><input type="checkbox" name="remove{{ i }}">Remove section when saved</label></fieldset>
+{% endmacro %}
+{% block body %}
+<div class="page-head"><h1>Footing takeoff</h1><a href="{{ url_for('plan_takeoff',pid=project.id) }}">Plan takeoff</a><a href="{{ url_for('build_stages',pid=project.id) }}">Build stages</a></div>
+<p>Use verified footing runs or pad outlines. For strips, trace the footing centreline. A finished exterior footprint needs adjustment before use. Use non-overlapping sections and check dimensions against the foundation drawing.</p>
+{% if existing %}<p class="notice">An estimate group already exists. Recalculating here leaves that group unchanged. <a href="{{ url_for('worksheet',pid=project.id) }}">Review worksheet</a></p>{% endif %}
+{% if stale %}<p class="notice">A drawing changed. Review the updated quantities and save before transferring.</p>{% endif %}
+{% if result %}
+<section class="card stack"><h2>Material review · {{ money(total) }} {{ 'priced subtotal' if missing else 'direct cost' }}</h2>
+<div class="table-scroll"><table><tr><th>Section</th><th>Net m³</th><th>Rail LF incl. laps</th><th>Joints</th><th>Stakes</th><th>Crosspieces</th><th>Gross wall SF</th></tr>
+{% for d in result.details %}<tr><td>{{ d.name }}</td><td>{{ d.volume }}</td><td>{{ d.rail }}</td><td>{{ d.joints }}</td><td>{{ d.stakes }}</td><td>{{ d.cross }}{% if d.cross %} × {{ d.cut }}″{% endif %}</td><td>{{ d.wall }}</td></tr>{% endfor %}</table></div>
+<p>{{ result.concrete }} m³ net concrete · {{ result.stakes }} stakes with waste · {{ result.laps }} fabric joints · {{ result.fabric }} LF Fastfoot with waste · {{ result.boards }} strapping boards before waste</p>
+{% if missing %}<p class="notice">Pricing incomplete. Enter local unit costs for {{ missing|join(', ') }}.</p>{% endif %}
+<form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+<div class="table-scroll"><table><tr><th>Material</th><th>Order quantity</th><th>Unit cost ($)</th><th>Extended</th></tr>
+{% for l in result.lines %}<tr><td>{{ l.name }}</td><td>{{ l.quantity }} {{ l.unit }}</td><td><input type="number" name="price{{ l.key }}" aria-label="{{ l.name }}" min=".01" step=".01" value="{{ l.rate }}"></td><td>{{ money(l.amount) if l.amount is defined else 'Pending' }}</td></tr>{% endfor %}</table></div>
+<p>Project rates before adjustments and taxes. Excludes ICF wall supply, reinforcement, labour, equipment and delivery. Check stock and reuse separately. Do not charge forming lumber again for planking.</p>
+<button class="btn secondary" name="action" value="prices">Save prices</button>
+{% if not existing and not stale and not missing %}
+<label class="checkbox"><input type="checkbox" name="verify">I checked the foundation drawing, lengths, pad overlaps, additional stakes, prices and existing estimate for duplicate scope.</label>
+<button class="btn" name="action" value="apply">Add draft to Build estimate</button>{% endif %}</form></section>
+{% endif %}
+<h2>Runs and pads</h2>
+<p>Save measurements and pricing separately. {{ saved.by }} {{ saved.at }}</p>
+<form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+<div class="stack" id="runs">{% for r in plan.runs %}{{ segment(loop.index,r) }}{% endfor %}</div>
+<template id="new-run">{{ segment('INDEX',{}) }}</template>
+<button class="btn secondary" type="button" id="add-run">+ Add run or pad</button>
+<details class="card"><summary>Estimating assumptions and extra stakes</summary>
+<p>Rails on both sides, 2′ inline laps and 8–16′ stock in 2′ increments. Stakes and crosspieces every 48″, including open ends. Crosspieces cut 3″ wider than footing. 15% extra for rail stock, stakes and strapping. Fabric assumes continuous runs with reusable offcuts, 2′ joints and 10% waste.</p>
+<div class="two-col">{% for k,label in [('corner','Additional stakes per corner'),('joint','Per inline joint'),('step','Per step'),('end','Per open end'),('kerf','Saw kerf in inches')] %}{{ number(k,label,plan.cfg[k]) }}{% endfor %}</div></details>
+<button class="btn" name="action" value="save">Save and calculate</button></form>
+<script defer src="{{ url_for('static',filename='footings.js') }}"></script>
+{% endblock %}
