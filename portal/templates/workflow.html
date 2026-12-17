@@ -6,7 +6,7 @@
 <form class="pair"><label>Number or keyword<input type="search" name="q" value="{{ request.args.get('q','') }}"></label>
 <label>Topic<select name="group"><option value="">All topics</option>{% for g in groups %}<option {{ 'selected' if g==group }}>{{ g }}</option>{% endfor %}</select></label>
 <button class="btn">Search</button><a href="{{ url_for('workflow_register') }}">Show all</a></form>
-<strong>{{ rows|length }} of 162 decisions</strong>
+<strong>{{ rows|length }} of 196 decisions</strong>
 {% for r in rows %}
 {% if loop.changed(r.group) %}<h2>{{ r.group }}</h2>{% endif %}
 <details id="w{{ r.n }}" {{ 'open' if rows|length<=15 }}><summary>{{ r.n }} · {{ r.title }} · {{ r.answer }}</summary><p>{{ r.body }}</p></details>

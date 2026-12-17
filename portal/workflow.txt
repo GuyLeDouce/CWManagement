@@ -160,3 +160,37 @@ E|Crosspiece spacing|48 inches on centre.
 A|Crosspiece length|Footing width plus 3 inches total, 1½ inches per side.
 Custom|Strapping stock|14 foot boards, optimize cuts including saw kerf.
 D|Crosspiece waste|15% additional strapping after cutting optimization.
+B|1×3 SPF strapping|$5.60 per 14 ft board ($0.40/LF). Lumber rates exclude tax and markups.
+E|2×4 SPF|$0.78/LF for 8, 10, 12, 14 and 16 ft lengths.
+D|2×6 SPF|$1.30/LF.
+F|2×8 SPF|$2.15/LF.
+F|2×10 SPF|$2.59/LF.
+F|2×12 SPF|$3.99/LF.
+A|Form fasteners and consumables|Fixed allowance per linear foot of continuous footing.
+Custom|Fastener allowance|$4.00 per net footing LF. Do not double for two rails or add waste.
+A|Continuous footing labour|Estimate in person-hours per linear foot.
+D|Footing production|0.40 person-hours/LF at $70/hour gives $28/LF.
+D|Labour inclusions|Complete footing work including layout, forming, levelling, reinforcement installation, concrete placement, stripping, cleanup and stacking reusable lumber. Avoid duplicate labour.
+D|Stepped footings|Add 3 person-hours per step ($210) to standard labour.
+A|Pad labour|0.40 person-hours per LF of pad perimeter, including complete construction.
+D|Pad forming|Conventional lumber without Fastfoot. Optimize suitable offcuts first. Separate stakes and fastening allowance.
+D|Pad lumber|Select nominal 2×6, 2×8, 2×10 or 2×12 for corresponding 6, 8, 10 or 12 inch pad thicknesses. Custom combination over 12 inches. Allow overrides and account for dressed sizes.
+B|Pad stakes|Eight per pad, two per side. Apply 15% waste before rounding to 15-stake packs.
+A|Pad consumables|$4.00 per LF of pad perimeter.
+B + custom|Concrete waste|Apply 7.5% waste to footing and pad concrete, then add one cubic yard (approximately 0.765 m³) for the overhead pump.
+B|Pump material allowance|One extra cubic yard per separate overhead pump pour. Count combined placements once.
+B|Ordering increments|Round up to the next 0.50 m³ per combined pour after waste and pump allowance.
+B|Footing mix|25 MPa preliminary default for continuous footings and pads. Confirm against engineered specifications.
+C|25 MPa supply|$275/m³ before tax, pumping and separate applicable charges.
+A|Standard delivery|Included in the $275/m³ rate.
+B → H|Short loads|4 m³ threshold per pour. Workflow 187 replaces the fixed surcharge with minimum billing.
+H|Minimum concrete billing|Bill at least 4 m³ per pour ($1,100 base). Keep net, ordered and billable volumes distinct. No separate flat short-load surcharge.
+Custom|Pump charge|$1,750 flat per overhead pump mobilization. Extra concrete is separate.
+C|Pump mobilizations|One mobilization per separate pour plus one additional cubic yard per pour.
+A|Winter supply|Standard concrete price includes winter supply and heating. No separate seasonal supply surcharge.
+Custom|Winter protection|Add 25% to concrete supply and associated labour. Keep protection separate from winter supply charges.
+C|Winter dates|December 1 through March 31 inclusive.
+Custom|Continuous footing reinforcement|Preliminary estimate only. Two horizontal rows of 15 mm fibreglass rebar. Vertical 15 mm dowels 3 ft long every 4 ft, two at corners. Two preformed bars per corner. Price separately. Labour included under Workflow 173. Verify against engineered design.
+A + C|Fibreglass rebar stock|10 ft and 20 ft lengths. Optimize cuts together and use suitable offcuts for 3 ft dowels.
+C|Horizontal rebar laps|24 inches per inline joint for preliminary estimating, subject to engineered verification.
+B|Preformed corner bars|Two 24″ × 24″ preformed 15 mm fibreglass bars per footing corner. Price as individual units.

@@ -16,10 +16,12 @@ PMs can confirm or override physical progress. A linked Build schedule task supp
 
 How should remaining labour and costs be forecast? Options include budget balance, productivity, PM estimate, crew capacity or a combination. No automatic profitability adjustment has been approved.
 
-## Workflow questions 1–162
+## Workflow questions 1–196
 
 The separate workflow series lives in portal/workflow.txt, one answer per line, ordered by question number. Append new decisions without reordering existing entries. Corrections replace prior choices at the same number. This records business requirements independently of implementation.
 
 Workflow 5 and 11 set two included revisions, further revisions by approved hours at $250/hour and full preliminary design payment before starting. Workflow 21 requires a fresh detailed Build takeoff. Workflow 49 removes the purchasing payment gate. Workflow 107–108 limits Google integration to outgoing Calendar updates. Workflow 130–132 distinguish the original finished exterior trace from the fixed foundation reference.
 
 The Build checklist is manual. The footing worksheet uses saved calibrated paths or manual measurements and transfers a verified draft once. Geometry, additional stake overlaps and material availability require estimator review. The Design steps page is for existing projects. It does not send invitations, create appointments in external calendars or post accounting transactions.
+
+Workflow checkpoint 196 completed. Resume at 197. Questions 163–196 are recorded estimating requirements. Calculator integration remains pending.

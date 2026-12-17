@@ -83,12 +83,14 @@ class PortalWorkflow(unittest.TestCase):
     def test_workflow_register_footings(self):
         import re
         from portal.workflow import RULES,STAGES
-        self.assertEqual(len(RULES),162)
+        self.assertEqual(len(RULES),196)
         self.assertEqual(len(STAGES),22)
         self.assertEqual([RULES[i-1]['answer'] for i in (11,21,49,107,108,162)],['A','Custom','A','A','A','D'])
         c=self.login("owner@example.test","owner-test-password")
-        self.assertIn("162 of 162",c.get("/standards/workflows").text)
+        self.assertIn("196 of 196",c.get("/standards/workflows").text)
         self.assertIn("crosspiece",c.get("/standards/workflows?q=162").text.lower())
+        self.assertIn("24″ × 24″",c.get("/standards/workflows?q=196").text)
+        self.assertEqual(RULES[186]["answer"],"H")
         path=self.post(c,"/projects",dict(name="Footing trial",closeout="10000")).location
         def token(url):
             return re.search('name="version" value="(.*?)"',c.get(url).text)[1]
