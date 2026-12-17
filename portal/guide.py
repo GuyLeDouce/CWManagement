@@ -19,6 +19,8 @@ def num(v,default=0):
 def evaluate(d,config,defaults,items,shared):
     answers=d['answers']
     def group(k): return answers.get(k,[{}])[0]
+    from .standards import FLOORS
+    standard=group('Finishes').get('standards')
     r=group('Room')
     if not isinstance(items,Index):items=Index([])
     items.for_room(r)
@@ -99,7 +101,7 @@ def evaluate(d,config,defaults,items,shared):
         part=d['takeoff']['kind']
         template_lines(d,defaults,add,errors,flags)
         return finish_preview(lines,errors,flags,pricing,rate,'',area,perimeter,height,ceiling,tax)
-    def labour(name,h,trade='Carpentry'): add(name,h,'HR',trade=trade,typ='Labour')
+    def labour(name,h,trade='Carpentry'): add(name,h,'HR',70 if standard else None,trade=trade,typ='Labour')
     def sub(name,q=1,unit='EA',price=None,trade=None,selection=False,body=''):
         add(name,q,unit,price,trade,'Subcontract',selection,body)
     def allowance(name,q=1,unit='EA',price=None,trade=None,body=''):
@@ -312,10 +314,31 @@ def evaluate(d,config,defaults,items,shared):
     floor_sf=area+(0 if u.get('included') else closet_area)
     wall=max(0,perimeter*height+extra+closet_wall)
     if feature>wall:errors.append('Feature walls exceed wall area.')
-    allowance(u.get('flooring') or f.get('flooring') or 'Floor covering',floor_sf*(1+num(u.get('waste'))/100),'SF',trade='Flooring')
-    sub('Floor installation',floor_sf,'SF',trade='Flooring')
+    label=u.get('flooring') or u.get('product') or f.get('flooring') or 'Floor covering'
+    product=u.get('product') or label
+    if standard and product in FLOORS:
+        waste,rates,install=FLOORS[product]
+        tier=u.get('tier')
+        if not tier:errors.append('Select a flooring quality level or Custom for quotation.')
+        price=dict(zip(('Standard','Premium','Luxury'),rates)).get(tier)
+        allowance(label,floor_sf*(1+num(u.get('waste'),waste)/100),'SF',price,trade='Flooring')
+        labour('Subfloor preparation',floor_sf*(.015 if floor=='Lower floor' else .01),'Flooring')
+        if install is None:
+            labour('LVP installation',floor_sf*.04,'Flooring')
+        else:
+            sub(product+' installation',floor_sf,'SF',install,trade='Flooring')
+        if product=='Carpet':
+            add('8 lb rebond underpad',floor_sf,'SF',1.5,trade='Flooring')
+        flags.append('Consolidate by flooring product before ordering full cartons and one spare.')
+    else:
+        allowance(label,floor_sf*(1+num(u.get('waste'))/100),'SF',trade='Flooring')
+        sub('Floor installation',floor_sf,'SF',trade='Flooring')
     add(u.get('base') or f.get('base') or 'Baseboard',max(0,perimeter-gap+closet_trim),'LF',trade='Trim')
     def board(name,sf):
+        if standard and (name=='Wall drywall' or '½ in' in name):
+            sloped=name.startswith('Ceiling') and style in ('Vaulted','Sloped','Cathedral')
+            sub(name,sf,'SF',5.85 if sloped else 4.5,trade='Drywall',body='Supply, installation and Level 4 finish')
+            return
         # Keep existing complete subcontract rates intact. Split only where
         # the catalog explicitly identifies install/tape/sand separately.
         ref=items.resolve(name,'SF',part,'Drywall',None)[0]
@@ -331,9 +354,10 @@ def evaluate(d,config,defaults,items,shared):
     finish=c.get('type') or f.get('ceiling') or 'Painted drywall'
     sf=num(c.get('partial'),ceiling)
     if sf>ceiling+.001:errors.append('Partial ceiling exceeds the room ceiling.')
-    drywall=max(0,ceiling-overhead)+closet_area-(0 if finish=='Painted drywall' else sf)
+    closet_ceiling=0 if u.get('included') else closet_area
+    drywall=max(0,ceiling-overhead)+closet_ceiling-(0 if finish=='Painted drywall' else sf)
     board('Ceiling drywall '+(c.get('thickness') or '½ in')+' Level 4',drywall)
-    sub('Ceiling painting',ceiling+closet_area-(0 if finish=='Painted drywall' else sf),'SF',trade='Painting',body=(c.get('paint') or 'Flat white')+' · primer and two finish coats')
+    sub('Ceiling painting',ceiling+closet_ceiling-(0 if finish=='Painted drywall' else sf),'SF',trade='Painting',body=(c.get('paint') or 'Flat white')+' · primer and two finish coats')
     high=num(c.get('peak'),height)
     if high>20 and not c.get('rise'):errors.append('Review height adjustment above 20 ft.')
     factor=1+(num(c.get('rise'),0 if high<=9 else 15 if high<=12 else 30 if high<=16 else 50)+(num(c.get('slope'),25) if style in ('Vaulted','Sloped','Cathedral') else 0))/100

@@ -8,6 +8,7 @@
 {% if row and row.data.linked_estimate %}<div class="notice">Costs and allowance come from the estimate worksheet.</div>{% elif row and row.data.source_name %}<p class="notice">From {{ row.data.source_name }} · Check scope and notes. Enter project quantities or 0 for unused lines. Blank prices need review. Check the client allowance separately.</p>{% endif %}
 {% if parent %}<p class="muted">Attaching to {{ parent.title }}</p>{% endif %}
 <form class="stack" method="post" enctype="multipart/form-data" {% if kind == 'log' and not row %}data-weather-url="{{ url_for('weather',pid=project.id) }}"{% endif %}>
+{% if kind=="log" and options.tasks %}<div class="pair"><label>Build task<select name="task"><option value="">No task</option>{% for id,t in options.tasks.items() %}<option value="{{ id }}" {{ "selected" if row and row.data.task==id }}>{{ t.title }} · {{ t.data.start }}</option>{% endfor %}</select></label><label>Suggested completion (%)<input name="suggestion" type="number" min="0" max="100" step=".01" value="{{ row.data.suggestion if row and row.data.get("suggestion") is not none else "" }}"></label></div>{% endif %}
 {{ shield() }}
 {% if parent %}<input type="hidden" name="parent" value="{{ parent.id }}">{% endif %}
 <label>Title<input name="title" value="{{ row.title if row else '' }}" maxlength="180" required></label>

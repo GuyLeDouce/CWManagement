@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% macro amount(key,label) %}<label>{{ label }}<input type="number" name="{{ key }}" min="0" step=".01" max="100000000" value="{{ request.form.get(key,'') }}"></label>{% endmacro %}
+{% macro choice(key,label,items) %}<label>{{ label }}<select name="{{ key }}" required><option value="">Choose</option>{% for item in items %}<option {{ 'selected' if request.form.get(key)==item }}>{{ item }}</option>{% endfor %}</select></label>{% endmacro %}
+{% block body %}
+<div class="page-head"><h1>Company standards</h1><span>Management · Decisions 1–482</span></div>
+<section class="card stack">
+<h2>Preliminary cost checks</h2>
+<p>Use consolidated quantities. These checks use the recorded defaults and leave project estimates unchanged.</p>
+{% for key,label,ref in [('floor','Flooring','61–98'),('paint','Painting','148–159'),('roof','Roofing','379–415'),('fees','Fees and design ranges','181, 344, 459–463')] %}
+<details {{ 'open' if request.form.get('kind')==key }}><summary>{{ label }} · {{ ref }}</summary>
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="kind" value="{{ key }}">
+<div class="two-col">
+{% if key=='floor' %}
+{{ choice('floor','Flooring',floors) }}{{ choice('tier','Quality',['Standard','Premium','Luxury']) }}
+{{ amount('area','Net area (SF)') }}{{ amount('carton','SF per carton, if applicable') }}
+<p>Standard patterns only. Excludes preparation and specialty work.</p>
+{% elif key=='paint' %}
+{{ amount('area','Wall area (SF)') }}{{ amount('ceiling','Ceiling area (SF)') }}
+<p>One wall colour and one ceiling colour, shared primer and two finish coats. Excludes height premiums.</p>
+{% elif key=='roof' %}
+{{ choice('roof','Roofing',roofs) }}{{ choice('shape','Configuration',['Gable / shed','Hip','Complex']) }}
+{{ amount('area','Sloped roof area (SF)') }}
+<p>Asphalt accessories only below. Excludes membranes, flashing and special conditions.</p>
+{{ amount('edge','Eaves and rakes (LF)') }}{{ amount('cap','Hips and ridges (LF)') }}{{ amount('vent','Ventilated ridge (LF)') }}
+{% else %}{{ amount('base','Direct cost before adjustments ($)') }}<p>Assumes all cost adjustments apply, with an 18% management margin and 13% HST.</p>{% endif %}
+</div><button class="btn">Calculate {{ label|lower }}</button>
+{% if request.form.get('kind')==key %}<table>{% for k,v in result.items() %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table>{% endif %}
+</form></details>
+{% endfor %}
+</section>
+<section class="card stack">
+<h2>Decision register · {{ rows|length }} results</h2>
+<p>Recorded requirements describe the intended workflow. A record alone does not indicate automation. Earlier options and recommendations are retained for context.</p>
+<form class="pair"><label>Number or keyword<input type="search" name="q" value="{{ request.args.get('q','') }}"></label>
+<label>Topic<select name="section"><option value="">All topics</option>{% for name in sections %}<option {{ 'selected' if section==name }}>{{ name }}</option>{% endfor %}</select></label>
+<button class="btn">Search</button><a href="{{ url_for('standards') }}">Clear</a></form>
+{% for r in rows %}
+<details {{ 'open' if rows|length==1 }}><summary><strong>{{ r.number }}</strong> · {{ r.title }}</summary>
+<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ r.answer }}</p>
+<details><summary>Original discussion and options</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ r.history }}</p></details>
+</details>
+{% else %}<p>No decisions match this search.</p>{% endfor %}
+</section>
+{% endblock %}

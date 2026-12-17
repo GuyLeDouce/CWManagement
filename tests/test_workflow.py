@@ -23,6 +23,38 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_labour(self):
+        c=self.login("owner@example.test","owner-test-password")
+        path=self.post(c,"/projects",dict(name="Labour",closeout="10000")).location
+        pid=path.split("/")[-1]
+        task=self.add(c,pid,"schedule","Framing",start="2027-03-05",workdays=2,audience="shared",progress=40)
+        with database(write=True) as db:
+            identifier=uid()
+            db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                   (identifier,"crew@labour.test","Crew","field",generate_password_hash("member-test-password")))
+            db.run("INSERT INTO members VALUES(?,?)",(pid,identifier))
+            db.run("UPDATE entries SET status='Published' WHERE id=?",(task,))
+        field=self.login("crew@labour.test")
+        url=path+"/labour"
+        self.assertEqual(field.get(url).status_code,403)
+        self.assertEqual(field.get("/standards").status_code,403)
+        self.assertIn("482 results",c.get("/standards").text)
+        self.assertIn("30%",c.get("/standards?q=153").text)
+        self.assertIn("$107.56",self.post(c,"/standards",dict(kind="fees",base="70"),200).text)
+        self.assertIn("40% from schedule",c.get(url).text)
+        self.post(c,url,dict(task=task,budget=10,rate=50,levels="75,90,100,110",remaining=5,confirmed=50,done=2,target=5))
+        self.add(field,pid,"log","Daily",task=task,suggestion=55)
+        self.post(field,path+"/hours",dict(task=task,intent="log",day=now()[:10],hours=8))
+        page=c.get(url).text
+        for phrase in ["75% threshold","50.0% confirmed","$150.00","suggested 55","40.0% by quantity"]:
+            self.assertIn(phrase,page)
+        with database() as db:
+            item=entries(db,pid,"time")[0]
+        self.assertIn("Select task",c.get(path+"/hours").text)
+        self.post(c,path+"/hours",dict(intent="assign",id=item["id"],task=task))
+        self.post(c,path+"/hours",dict(intent="Returned",id=item["id"]))
+        self.assertNotIn("Budget alert",c.get(url).text)
+
     def setUp(self):
         # Tests share a temporary database. Keep throttle windows local to a test.
         with database(write=True) as db:

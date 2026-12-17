@@ -25,6 +25,7 @@ from .layouts import apply_layout, layouts, FAMILIES
 from .estimating import FEES, calculate, price_line, quantity
 from .pdf_export import proposal_pdf
 from .weather import latest_observation
+from .time_cost import cost_hours
 
 app = Flask(__name__)
 app.secret_key = os.getenv("APP_SECRET") or os.getenv("SECRET_KEY") or secrets.token_hex(32)
@@ -599,6 +600,14 @@ def form_record(pid, kind=None, identifier=None):
                 title = read_title()
                 body = read_text("body")
                 payload = read_fields(db, kind, pid, row["data"] if row else None)
+                if kind=="log" and "suggestion" in request.form:
+                    task=read_text("task")
+                    value=read_text("suggestion")
+                    if task and task not in build_tasks(db,pid):
+                        abort(400)
+                    if value and (not task or not 0<=integer_money(value)<=10000):
+                        raise ValueError("Choose a Build task and suggest progress between 0 and 100%.")
+                    payload.update(task=task,suggestion=integer_money(value) if value else None)
                 if row and row["data"].get("room_id"):
                     payload["room_id"]=row["data"]["room_id"]
                     payload["room"]=row["data"]["room"]
@@ -686,6 +695,8 @@ def form_record(pid, kind=None, identifier=None):
     with database() as db:
         members = people(db, pid)
         options = item_options(db, pid, kind)
+        if kind=="log":
+            options["tasks"]=build_tasks(db,pid)
         defaults = project_defaults(db, pid)
         options["categories"] = defaults["categories"]
         if role in MANAGEMENT and kind in {"spec","estimate","change"}:
@@ -1777,6 +1788,82 @@ def operations():
         tasks.sort(key=lambda r:r["due"] or "9999")
     return render_template("operations.html",counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
 
+def build_tasks(db, pid):
+    if g.space != "build" or g.user["role"] not in MANAGEMENT | CREW:
+        return {}
+    return {r["id"]: r for r in entries(db,pid,"schedule") if visible(r,g.user)}
+
+
+def labour_plan():
+    plan = {}
+    for key in ("budget","rate","remaining","done","target","confirmed"):
+        value = read_text(key)
+        amount = integer_money(value) if value else None
+        if amount is not None and amount < 0:
+            raise ValueError
+        plan[key] = amount
+    if not plan["budget"] or not plan["rate"] or (plan["confirmed"] or 0)>10000:
+        raise ValueError
+    if plan["done"] is not None and not plan["target"]:
+        raise ValueError
+    levels = sorted(set(int(v) for v in read_text("levels").split(",")))
+    if not 0 < levels[0] <= levels[-1] <= 10000:
+        raise ValueError
+    plan.update(levels=levels, unit=read_text("unit",30), by=g.user["name"], at=now())
+    return plan
+
+
+@app.route("/p/<pid>/labour",methods=["GET","POST"])
+def labour(pid):
+    require_role(FINANCE)
+    if g.space != "build":
+        abort(404)
+    with database(write=request.method=="POST") as db:
+        project=project_access(db,pid)
+        if request.method=="POST":
+            db.lock(pid)
+        tasks=build_tasks(db,pid)
+        plans={r["task"]:json.loads(r["plan"]) for r in db.all(
+            "SELECT task,plan FROM labour_plans JOIN entries ON entries.id=task WHERE project=?", (pid,))}
+        if request.method=="POST":
+            task=read_text("task")
+            if task not in tasks:
+                abort(400)
+            try:
+                plan=labour_plan()
+            except ValueError:
+                abort(400,"Check positive hours, rate, thresholds and quantities. Progress must be 0–100%.")
+            plan["version"]=uid()
+            if read_text("version") != plans.get(task,{}).get("version",""):
+                abort(409,"Another manager changed this activity. Refresh before saving.")
+            db.run("INSERT INTO labour_plans VALUES(?,?) ON CONFLICT(task) DO UPDATE SET plan=excluded.plan",
+                   (task,json.dumps(plan)))
+            return redirect(url_for("labour",pid=pid,_anchor=task))
+        hours_by_task=defaultdict(lambda:[0,0])
+        time_rows=entries(db,pid,"time")
+        cost_hours(db,time_rows)
+        for row in time_rows:
+            if row["status"] in {"Approved","Submitted"}:
+                hours_by_task[row["data"].get("task")][int(row["status"]=="Submitted")]+=row.get("allocated",0)
+        suggestions=defaultdict(list)
+        for log in entries(db,pid,"log"):
+            if log["data"].get("suggestion") is not None:
+                suggestions[log["data"].get("task")].append(log)
+        for key,t in tasks.items():
+            p=plans.get(key,{})
+            approved,pending=hours_by_task[key]
+            scheduled=100 if t["status"]=="Complete" else t["data"].get("progress",0)
+            t.update(alert=0,plan=p,approved=approved,pending=pending,scheduled=scheduled,logs=suggestions[key],
+                     physical=p["confirmed"]/100 if p.get("confirmed") is not None else scheduled)
+            if p:
+                used=approved+pending
+                remaining=p["remaining"]
+                delta=used+(remaining or 0)-p["budget"]
+                t.update(used=used*100/p["budget"],alert=max((v for v in p["levels"] if used*100>=v*p["budget"]),default=0),
+                         delta=delta,impact=Decimal(delta)*p["rate"]/100)
+        unlinked=sum(sum(v) for k,v in hours_by_task.items() if k not in tasks)
+    return render_template("labour.html",project=project,tasks=tasks.values(),unlinked=unlinked)
+
 @app.route("/p/<pid>/hours",methods=["GET","POST"])
 def hours(pid):
     require_role(MANAGEMENT|CREW)
@@ -1785,6 +1872,7 @@ def hours(pid):
         if request.method=="POST":
             db.lock(pid)
         manager=g.user["role"] in {"owner","pm","operations","finance"}
+        tasks=build_tasks(db,pid)
         user=g.user["id"]
         rows=[r for r in entries(db,pid,"time") if manager or r["author"]==user]
         if request.method=="POST":
@@ -1799,10 +1887,21 @@ def hours(pid):
                               if r["author"]==user and r["data"]["day"]==str(day) and r["status"]!="Returned")
                     if total+duration>2400:
                         raise ValueError
-                    insert(db,pid,"time",read_title(),user,status="Submitted",body=read_text("body"),
-                           data=dict(day=str(day),hours=duration,person=g.user["name"]))
+                    task=read_text("task")
+                    if task and task not in tasks:
+                        abort(400)
+                    title=read_text("title",180) or (tasks[task]["title"] if task else read_title())
+                    insert(db,pid,"time",title,user,status="Submitted",body=read_text("body"),
+                           data=dict(task=task,floor=read_text("floor",80),room=read_text("room",80),day=str(day),hours=duration,person=g.user["name"]))
                 except ValueError:
                     abort(400,"Enter a work date through today, activity and positive hours up to 24 per day.")
+            elif manager and intent=="assign":
+                task=read_text("task")
+                row=next((r for r in rows if r["id"]==read_text("id")),None)
+                if not row or task not in tasks or row["status"]=="Returned":
+                    abort(400)
+                row["data"].update(task=task,assigned_by=user,assigned_at=now())
+                update(db,row)
             elif manager and intent in {"Approved","Returned"}:
                 row=next((r for r in rows if r["id"]==read_text("id") and r["status"]=="Submitted"),None)
                 if not row or row["author"]==user:
@@ -1812,11 +1911,12 @@ def hours(pid):
             else:
                 abort(403)
             return redirect(url_for("hours",pid=pid))
+        weeks=cost_hours(db,rows)
         totals=defaultdict(lambda:[0,0])
         for r in rows:
             if r["status"]!="Returned":
                 totals[r["title"]][int(r["status"]=="Approved")]+=r["data"]["hours"]
-    return render_template("hours.html",project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])
+    return render_template("hours.html",weeks=weeks,tasks=tasks,project=project,rows=rows,totals=totals,manager=manager,today=now()[:10])
 
 from . import ofc
 
@@ -2557,3 +2657,20 @@ def sheet_image(pid,sid):
         asset=db.one('SELECT content FROM assets WHERE id=?',(sid,))
         if not asset or sheet['digest']!=hashlib.sha256(asset['content']).hexdigest():abort(409)
     return send_file(io.BytesIO(asset['content']),mimetype='image/jpeg')
+
+@app.route('/standards', methods=['GET','POST'])
+def standards():
+    from .standards import DECISIONS, SECTIONS, FLOORS, ROOFS, check
+    require_role(FINANCE)
+    section=request.args.get('section','')
+    query=request.args.get('q','').strip().casefold()
+    rows=[r for r in DECISIONS if (not section or r['section']==section)
+          and (str(r['number'])==query if query.isdigit() else query in (r['title']+' '+r['answer']).casefold())]
+    result={}
+    if request.method=='POST':
+        try:
+            result=check(request.form)
+        except (InvalidOperation,ValueError,KeyError):
+            flash('Check the quantities and select the applicable options.', 'error')
+    return render_template('standards.html',rows=rows,sections=SECTIONS.values(),floors=FLOORS,
+                           roofs=ROOFS,section=section,result=result)

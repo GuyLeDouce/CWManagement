@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS entries (
     payload TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cedar_entries_project ON entries(project, kind, created);
+CREATE TABLE IF NOT EXISTS labour_plans (task TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, plan TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS assets (
     id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
     filename TEXT NOT NULL, mime TEXT NOT NULL, content BYTEA NOT NULL

@@ -81,3 +81,33 @@ class CatalogMapping(unittest.TestCase):
         lines=self.run_room([])
         self.assertEqual(lines['Hardware installation']['price'],7100)
         self.assertEqual(lines['Casing installation']['price'],8500)
+
+    def test_new_standards(self):
+        self.answers['Closets']=[dict(type='Reach-in',cw=6)]
+        self.answers['Finishes']=[dict(standards=True,included=True,gross=True,product='Solid hardwood',tier='Premium')]
+        lines=self.run_room([])
+        self.assertEqual(lines['Solid hardwood']['base'],161.28)
+        self.assertEqual(lines['Solid hardwood']['price'],1800)
+        self.assertEqual(lines['Solid hardwood installation']['base'],144)
+        self.assertEqual(lines['Ceiling painting']['base'],144)
+        self.assertEqual(lines['Wall drywall']['price'],450)
+
+    def test_rules(self):
+        from portal.standards import check,DECISIONS
+        self.assertEqual([d['number'] for d in DECISIONS],list(range(1,483)))
+        self.assertTrue(all(d['answer'] and d['history'] for d in DECISIONS))
+        for n,word in [(153,'30%'),(360,'No pitch'),(384,'$90'),(380,'installed'),(482,'E confirmed')]:
+            self.assertIn(word,DECISIONS[n-1]['answer'])
+        self.assertEqual(check(dict(kind='paint',area='100',ceiling='100'))['Labour including prep'],'$429.00')
+        self.assertEqual(check(dict(kind='roof',roof='Asphalt',shape='Hip',area='1000'))['Field bundles'],39)
+        self.assertEqual(check(dict(kind='roof',roof='Steel shingles',shape='Complex',area='1000'))['Supply and installation'],'$15,000.00')
+        self.assertEqual(check(dict(kind='floor',floor='Laminate',tier='Premium',area='100',carton='20'))['Material'],'$672.00')
+        self.assertEqual(check(dict(kind='fees',base='70'))['Including HST'],'$107.56')
+
+    def test_daily_allocation(self):
+        from portal.time_cost import allocate
+        rows=[dict(id=str(i),author='a',status='Submitted',data=dict(day='2026-12-14',hours=h)) for i,h in enumerate([106,212,100])]
+        rows[-1]['status']='Returned'
+        result=allocate(rows)
+        self.assertEqual(result,{'0':108,'1':217})
+        self.assertEqual(rows[0]['data']['hours'],106)

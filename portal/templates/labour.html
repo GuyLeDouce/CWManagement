@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-head"><h1>Labour progress</h1><a class="btn secondary" href="{{ url_for('hours',pid=project.id) }}">Review hours</a></div>
+<p>Alerts include approved and pending hours after daily rounding. Physical progress follows the schedule until a manager confirms a value. Clear the confirmation to follow the schedule again.</p>
+{% if unlinked %}<p class="notice">{{ unlinked/100 }} unlinked hours excluded from activity totals.</p>{% endif %}
+<div class="stack">
+{% for t in tasks|sort(attribute='alert',reverse=true) %}
+{% set p=t.plan %}
+<section class="card" id="{{ t.id }}">
+<h2>{{ t.title }} · {{ t.data.start }}</h2>
+{% if t.alert %}<p class="notice"><strong>Budget alert · {{ t.alert }}% threshold reached</strong></p>{% endif %}
+<div class="two-col"><div><h3>Hours</h3>
+{{ t.approved/100 }} approved + {{ t.pending/100 }} pending
+{% if p %}<p><strong>{{ t.used|round(2) }}% used</strong> of {{ p.budget/100 }} h</p>
+<progress max="100" value="{{ t.used }}"></progress>
+{% if p.remaining is not none or t.delta>0 %}
+<p><strong>{{ 'Projected' if p.remaining is not none else 'Recorded' }} {{ 'overrun' if t.delta>0 else 'savings' if t.delta<0 else 'on budget' }}</strong> · {{ t.delta|abs/100 }} h · {{ money(t.impact|abs) }}</p>
+{% else %}<p>Enter hours remaining to project the final variance.</p>{% endif %}
+{% endif %}</div>
+<div><h3>Physical progress</h3>
+<strong>{{ t.physical }}% {{ 'confirmed' if p.get('confirmed') is not none else 'from schedule' }}</strong> · Schedule {{ t.scheduled }}%
+<p><progress max="100" value="{{ t.physical }}"></progress></p>
+{% if p.target and p.done is not none %}<p>{{ p.done/100 }} / {{ p.target/100 }} {{ p.unit }} · {{ (100*p.done/p.target)|round(1) }}% by quantity</p>{% endif %}
+{% for l in t.logs %}<p><a href="{{ url_for('detail',pid=project.id,identifier=l.id) }}">{{ l.created[:10] }} · {{ l.title }}</a> suggested {{ l.data.suggestion }}%</p>{% endfor %}
+</div></div>
+<details {{ 'open' if not p }}><summary>{{ 'Review budget and progress' if p else 'Set labour budget' }}</summary>
+{% if p %}<p>Last saved by {{ p.by }} · {{ p.at }}</p>{% endif %}
+<form method="post" class="stack">{{ shield() }}
+<input type="hidden" name="task" value="{{ t.id }}"><input type="hidden" name="version" value="{{ p.version }}">
+<div class="two-col">
+{% for key,label in [('budget','Estimated hours'),('rate','Blended cost per hour ($)'),('remaining','Estimated hours remaining'),('confirmed','Confirmed physical progress (%)'),('done','Completed quantity'),('target','Planned quantity')] %}
+<label>{{ label }}<input type="number" step=".01" min="0" name="{{ key }}" value="{{ p[key]/100 if p.get(key) is not none else '' }}" {{ 'required' if key in ['budget','rate'] }} {{ 'max=100' if key=='confirmed' }}></label>
+{% endfor %}
+<label>Quantity unit<input name="unit" value="{{ p.unit }}"></label>
+<label>Alert thresholds (%)<input required name="levels" value="{{ p.levels|join(', ') if p else '75, 90, 100, 110' }}"></label></div>
+<button class="btn">Save activity</button></form></details>
+</section>
+{% else %}<section class="card">Add an activity to the Build schedule to start tracking labour.</section>{% endfor %}
+</div>
+{% endblock %}
