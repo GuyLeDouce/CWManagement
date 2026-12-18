@@ -2,7 +2,8 @@
 from pathlib import Path
 from collections import Counter, defaultdict
 from math import ceil, floor, isfinite, dist
-from . import tracing
+from . import tracing, footing_costs as fc
+from datetime import date
 from .domain import integer_money
 
 GROUPS={1:'Lead and design',21:'Build estimating',32:'Bids and specifications',40:'Rooms and selections',
@@ -68,7 +69,12 @@ def read(form,shapes):
         if kind not in ('Strip','Pad') or rail not in RAILS:raise ValueError
         length=num(shapes[ref]['length'] if ref else get('length'),5000,.01)
         if ref and kind=='Pad' and not shapes[ref]['closed']:raise ValueError
-        runs.append(dict(ref=ref,name=get('name')[:90],mode=kind,rail=rail,length=length,
+        when=get('when')
+        if when: when=date.fromisoformat(when).isoformat()
+        pour=count(get('pour','1'),100)
+        if not pour or get('pump','yes') not in ('yes','no'):raise ValueError
+        runs.append(dict(pour=str(pour),when=when,pump=get('pump','yes')=='yes',
+            courses=get('courses') if kind=='Pad' else '',ref=ref,name=get('name')[:90],mode=kind,rail=rail,length=length,
             width=num(get('width','20'),600,.1),depth=num(get('depth','8'),120,.1),
             core=num(get('core','6'),36,.1),height=num(get('height','112'),360,.1),
             steps=count(get('steps','0')),deduct=count(get('deduct','0'),20000),
@@ -97,6 +103,13 @@ def estimate(plan,shapes):
     fabric=0
     concrete=0
     details=[]
+    pours={}
+    steel=[]
+    padcuts=defaultdict(list)
+    scraps=defaultdict(list)
+    dowels=bends=0
+    kerf=cfg['kerf']/12
+    pieces=0
     for r in plan['runs']:
         shape=shapes.get(r['ref'])
         if r['ref'] and not shape:raise ValueError
@@ -112,23 +125,46 @@ def estimate(plan,shapes):
         corners=(len(spans) if closed else len(spans)-1)+r['corners']
         joints=[max(0,round_up((x-2)/14)-1) for x in spans]
         board=sum(spans)+2*sum(joints)
+        sizes,dressed=fc.pad_sizes(r) if pad else ([r['rail']],0)
+        pieces+=sum(j+1 for j in joints)*len(sizes)*copies
+        if pieces>50000:raise ValueError
         for x,j in zip(spans,joints):
-            sizes=stock(x+2*j,j)
-            for size,qty in sizes.items():lumber[r['rail']][size]+=qty*edges*copies
+            if pad:
+                for size in sizes:
+                    padcuts[size].extend(([16]*j+[x-14*j])*copies)
+            else:
+                order=stock(x+2*j,j)
+                lumber[r['rail']].update({size:n*2 for size,n in order.items()})
+                spare=sum(size*n for size,n in order.items())-x-2*j-kerf
+                if spare>0:scraps[r['rail']].extend([spare]*2)
+                laps=max(0,round_up((x-20)/18))
+                steel.extend(([20]*laps+[x-18*laps])*2)
+        if not pad:
+            bends+=corners
+            dowels+=sum(round_up(x/4) for x in spans)+2*corners
+            if dowels>100000:raise ValueError
+        key=r.get('pour','1')
+        when=r.get('when','')
+        pump=r.get('pump',True)
+        pour=pours.setdefault(key,dict(date=when,pump=pump,net=0,strip=0,pad=0,steps=0))
+        if (when,pump)!=(pour['date'],pour['pump']):raise ValueError
+        pour['pad' if pad else 'strip']+=sum(spans)*copies
+        if not pad:pour['steps']+=r['steps']
         intervals=sum(round_up(x/4) for x in spans)+int(not closed)
         extras=corners*cfg['corner']+r['steps']*cfg['step']+sum(joints)*edges*cfg['joint']+2*int(not closed)*cfg['end']
-        qty=r['padstakes'] if pad and r['padstakes'] else intervals*edges+extras-r['deduct']
+        qty=(r['padstakes'] or 8) if pad else intervals*edges+extras-r['deduct']
         if qty<0 or r['deduct']>extras:raise ValueError
         stakes+=qty*copies
         area=shape['area'] if pad and shape else length*w/12
         vol=area*r['depth']/12*.028316846592*copies
         concrete+=vol
+        pour['net']+=vol
         if not pad:
             fabric+=length
             if w+3+cfg['kerf']>168:raise ValueError
             cuts[w+3]+=intervals
-        details.append(dict(name=r['name'] or (shape['label'] if shape else r['mode']),length=length,
-            volume=round(vol,3),joints=sum(joints)*edges*copies,rail=round(board*edges*copies,3),
+        details.append(dict(pour=key,sizes=' + '.join(sizes),dressed=dressed,depth=r['depth'],name=r['name'] or (shape['label'] if shape else r['mode']),length=length,
+            volume=round(vol,3),joints=sum(joints)*edges*copies,rail=round(board*edges*copies*len(sizes),3),
             stakes=qty*copies,cross=0 if pad else intervals,cut=0 if pad else w+3,
             wall=round(length*r['height']/12,2) if not pad else 0))
     # Best-fit decreasing across all widths. Remaining lengths in inches.
@@ -143,19 +179,21 @@ def estimate(plan,shapes):
     lines=[]
     def add(key,label,qty,unit,rate=None):
         if qty:lines.append(dict(key=key,name=label,quantity=str(qty),unit=unit,default=rate))
+    for rail,parts in padcuts.items():
+        lumber[rail].update(fc.pack(parts,(8,10,12,14,16),kerf,scraps[rail]))
     for rail,order in sorted(lumber.items()):
         net=sum(s*n for s,n in order.items())
         # Reserve added to the actual cut list, once per lumber dimension.
         extra=net*.15
         reserve=stock(extra,0)
         for size,qty in sorted((order+reserve).items()):
-            add(rail+'-'+str(size),f'{rail} SPF · {size} ft',qty,'EA')
+            add(rail+'-'+str(size),f'{rail} SPF · {size} ft',qty,'EA',fc.SPF[rail]*size/100)
     add('stakes','2×2 × 24 in pointed stakes · 15 pack',round_up(stakes*1.15/15),'PACK',cfg['stakes'])
     rolls=max(0,round_up((fabric-2)/98))
     laps=max(0,rolls-1)
     required=(fabric+2*laps)*1.1
     add('fabric','62 in Fastfoot · 100 ft',round_up(required/100),'ROLL',cfg['fabric'])
-    add('cross','1×3 strapping · 14 ft',round_up(len(offcuts)*1.15),'EA')
-    add('concrete','Footing concrete · net',round(concrete,4),'m³')
-    return dict(details=details,lines=lines,stakes=round_up(stakes*1.15),boards=len(offcuts),
+    add('cross','1×3 strapping · 14 ft',round_up(len(offcuts)*1.15),'EA',5.60)
+    fc.add_costs(lines,pours,steel,dowels,bends)
+    return dict(pours=pours,dowels=dowels,bends=bends*2,details=details,lines=lines,stakes=round_up(stakes*1.15),boards=len(offcuts),
                 fabric=round(required,2),laps=laps,concrete=round(concrete,3))

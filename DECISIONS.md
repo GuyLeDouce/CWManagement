@@ -24,4 +24,4 @@ Workflow 5 and 11 set two included revisions, further revisions by approved hour
 
 The Build checklist is manual. The footing worksheet uses saved calibrated paths or manual measurements and transfers a verified draft once. Geometry, additional stake overlaps and material availability require estimator review. The Design steps page is for existing projects. It does not send invitations, create appointments in external calendars or post accounting transactions.
 
-Workflow checkpoint 196 completed. Resume at 197. Questions 163–196 are recorded estimating requirements. Calculator integration remains pending.
+Workflow checkpoint 196 completed. Resume at 197. Questions 163–196 are integrated into the footing worksheet. Shared pour numbers combine placements. Blank dates assume no winter charge. Review dressed course heights and verify reinforcement against engineering. Rebar rates require estimator input. Existing transferred estimates are unchanged.

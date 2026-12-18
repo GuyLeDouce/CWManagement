@@ -23,6 +23,28 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_winter_transfer(self):
+        import re
+        c=self.login("owner@example.test","owner-test-password")
+        path=self.post(c,"/projects",dict(name="Winter footing",closeout="10000")).location
+        url=path+'/footings'
+        def token():
+            return re.search('name="version" value="(.*?)"',c.get(url).text)[1]
+        self.post(c,url,dict(action='save',key='1',length1='10',steps1='1',
+            when1='2027-03-31',version=token()))
+        fields=dict(re.findall('name="(price[^"]+)"[^>]*value="([^"]*)"',c.get(url).text))
+        self.post(c,url,dict(action='apply',version=token(),verify='on',**fields),409)
+        fields={k:v or '20' for k,v in fields.items()}
+        fields['pricesupply1']='300'
+        self.post(c,url,dict(action='prices',version=token(),**fields))
+        self.post(c,url,dict(action='apply',version=token(),verify='on',**fields))
+        with database() as db:
+            data=entries(db,path.split('/')[-1],'estimate')[0]['data']
+            amounts={l['name']:l['total'] for l in data['lines']}
+            self.assertEqual(amounts['Winter protection · 25% of winter supply and labour'],42250)
+            self.assertEqual(sum(l['total'] for l in data['lines'] if l['cost_type']=='Labour'),49000)
+            self.assertEqual(data['cost'],sum(amounts.values()))
+
     def test_lead_questions(self):
         c=self.login('owner@example.test','owner-test-password')
         self.post(c,'/company/lead',dict(intent='configure',labels='Road access\nDock location'))

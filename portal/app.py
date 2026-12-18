@@ -2774,10 +2774,11 @@ def footing_takeoff(pid):
             try:
                 result=workflow.estimate(plan,shapes)
             except ValueError:
-                if writing:abort(400,'Review missing traces, stake counts and cut lengths.')
+                if writing:abort(400,'Check traces, counts, cuts and pad courses (required over 12 inches). Match dates and pump options within each pour.')
                 flash('Review or replace missing traces and save to recalculate.','error')
             if result:
                 stamp=records.version([plan,result,[shapes.get(x['ref']) for x in plan['runs']]])
+                winter_base=0
                 for line in result['lines']:
                     k=line['key']
                     if action in ('prices','apply'):
@@ -2795,8 +2796,16 @@ def footing_takeoff(pid):
                     cost=int((Decimal(line['quantity'])*rate).quantize(Decimal('1'),rounding='ROUND_HALF_UP'))
                     line['amount']=cost
                     total+=cost
+                    if line.get('winter'):winter_base+=cost
                     lines.append(dict(name=line['name'],quantity=line['quantity'],price=rate,total=cost,
-                        unit=line['unit'],code='',catalog_id='',cost_type='Material',note='Footing takeoff',formula=''))
+                        unit=line['unit'],code='',catalog_id='',cost_type=line.get('kind','Material'),note='Footing takeoff',formula=''))
+                if winter_base:
+                    protection=(winter_base+2)//4
+                    result['protection']=protection
+                    total+=protection
+                    lines.append(dict(name='Winter protection · 25% of winter supply and labour',
+                        quantity='1',price=protection,total=protection,unit='LS',code='',catalog_id='',
+                        cost_type='Material',note='Recalculate if winter scope changes',formula=''))
         if writing:
             if action=='apply':
                 if any(str(saved.get('prices',{}).get(l['key'],l['default']))!=str(l['rate']) for l in result['lines']):
@@ -2809,7 +2818,7 @@ def footing_takeoff(pid):
                 data=dict(footing_package=True,category='Foundation',lines=lines,pricing=defaults['pricing'],
                           rate=defaults['rate'],verified_by=g.user['name'],verified_at=now(),snapshot=stamp)
                 calculate(data)
-                insert(db,pid,'estimate','Footings · forming materials and net concrete',g.user['id'],data=data)
+                insert(db,pid,'estimate','Footings · forms, reinforcement, concrete and labour',g.user['id'],data=data)
                 flash('Added one draft cost group. Review codes, labour and other scope in the worksheet.','success')
             if action=='save':
                 saved['stamp']=stamp
