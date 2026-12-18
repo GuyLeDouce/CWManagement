@@ -467,6 +467,12 @@ def module(pid, kind):
         rows = [row for row in entries(db, pid, kind) if visible(row, g.user)]
         rows = [row for row in rows if not row["parent"] or kind not in {"file", "photo"}
                 or visible(entry(db, row["parent"], pid), g.user)]
+        stages={}
+        if kind == "schedule" and g.space=='build':
+            for r in entries(db,pid,'schedule'):
+                d=r['data']
+                if d.get('stage') and r['status'] in ('Published','Complete') and d.get('start') and g.user['role'] in MANAGEMENT|{'client'}:
+                    stages.setdefault(d['stage'],[]).extend([d['start'],d.get('finish') or d['start']])
         if kind == "schedule":
             rows.sort(key=lambda row: (row["data"].get("start") or "9999", row["data"].get("milestone") or "9"))
         elif kind == "spec":
@@ -497,7 +503,7 @@ def module(pid, kind):
             r["display_room"]=r["data"].get("room") or "General construction"
         if not mode and any(r["data"].get("room_id") for r in rows):
             mode="room"
-    return render_template("module.html",views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
+    return render_template("module.html",stages=stages,views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -555,7 +561,7 @@ def store_asset(db, identifier, uploaded, kind):
     db.run("INSERT INTO assets VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
            "filename=excluded.filename,mime=excluded.mime,content=excluded.content", (identifier, filename, mime, content))
 
-def schedule_checks(db, project, data, identifier=None):
+def schedule_checks(db, project, data, identifier=None, partner=None):
     if data.get("progress",0) > 99:
         raise ValueError("Use Mark complete for 100% so predecessors and milestones are checked.")
     if data.get("start") and data.get("workdays"):
@@ -563,12 +569,10 @@ def schedule_checks(db, project, data, identifier=None):
         cursor = date.fromisoformat(data["start"])
         if remaining > 3650 or cursor.year > 9984:
             raise ValueError("Check the task date and duration.")
-        while remaining:
-            if cursor.weekday() < 5:
-                remaining -= 1
-            if remaining:
-                cursor += timedelta(days=1)
-        data["finish"] = cursor.isoformat()
+        cal=rules.calendar_for(rules.config(db),rules.settings(db,project),partner)
+        cal=dict(cal,closed=cal['closed']+(source(db,'holidays.'+project) or []))
+        data['start']=str(rules.shift(cursor,0,cal))
+        data['finish']=str(rules.shift(cursor,remaining-1,cal))
     if data.get("finish") and data.get("start") and data["finish"] < data["start"]:
         raise ValueError("Finish must be on or after the start date.")
     records = {r["id"]: r for r in entries(db, project, "schedule")}
@@ -647,7 +651,20 @@ def form_record(pid, kind=None, identifier=None):
                     for other in invited:
                         insert(db,pid,"bid",title,g.user["id"],partner=other,audience="assigned",body=body,data=payload)
                 if kind == "schedule":
-                    schedule_checks(db, pid, payload, identifier)
+                    schedule_checks(db, pid, payload, identifier, partner)
+                    if row and row['data'].get('tm_task') and partner!=row['partner']:
+                        raise ValueError('Assign the excavation contractor in T&M allowances.')
+                    if row and row['data'].get('tm_task') and partner and audience=='internal':audience='assigned'
+                    if row and row['data'].get('tm_task') and partner and audience=='client':audience='shared'
+                    if row:
+                        for k in ('baseline','weather_days','sequence','stage','tm_task','layout_row'):
+                            if k in row['data']:payload[k]=row['data'][k]
+                        if row['status']=='Published' and any(row['data'].get(k)!=payload.get(k) for k in ('start','finish')):
+                            if not rules.permitted(rules.config(db),'approve'):abort(403)
+                            if not any(payload.get('baseline',[])):
+                                first=row['data'] if row['data'].get('start') else payload
+                                payload['baseline']=[first.get('start') or '',first.get('finish') or first.get('start') or '']
+                            rules.notify(db,pid,dict(row,title=title,data=payload),'change')
                 if kind == "change" and payload.get("spec_id"):
                     linked = allowed_entry(db, pid, payload["spec_id"])
                     if linked["kind"] != "spec":
@@ -741,6 +758,7 @@ def form_record(pid, kind=None, identifier=None):
                            options=options, members=members, default=default, parent=parent, templates=templates)
 
 def can_edit_record(row):
+    if row["data"].get("delay_log") or row["data"].get("tm") or row["data"].get("tm_doc"):return False
     return row["status"] in {"Draft", "Requested"} or (
         row["kind"] in {"todo", "warranty", "message", "inventory", "log", "schedule"} and row["status"] != "Complete"
     )
@@ -902,6 +920,7 @@ def issue_proposal(db, project, row, preview=False):
             raise ValueError("Complete missing unit prices before issuing.")
     if not preview and is_ofc and data.get("due") and data["due"]<now()[:10]:
         raise ValueError("The response deadline has passed. Edit the proposal before issue.")
+    if is_ofc and not preview:allowances.freeze(db,project["id"],data)
     data["snapshot"] = snapshot
     data["scope_version"]="v2:"+scope_digest(raw_specs)
 
@@ -912,6 +931,7 @@ def actions_for(row):
     role, kind, status = g.user["role"], row["kind"], row["status"]
     data = row["data"]
     actions = {}
+    if data.get('tm') or data.get('tm_doc'):return actions
     if role in MANAGEMENT:
         if status in {"Draft", "Requested"} and kind in {"proposal", "change", "bid", "po"}:
             actions["issue"] = "Issue"
@@ -1043,7 +1063,8 @@ def act_record(db, project, row, action):
         if row["kind"]=="spec" and any(l.get("price") is None and Decimal(l.get("quantity") or 0) for l in data.get("lines",[])):
             raise ValueError("Enter missing unit prices before publishing.")
         if row["kind"] == "schedule":
-            data["baseline"] = [data.get("start",""), data.get("finish","")]
+            data.setdefault('baseline',[data.get('start') or '',data.get('finish') or ''])
+            rules.notify(db,pid,row,'publish')
         if row["kind"] == "spec" and any(line.get("quantity")=="" for line in data.get("lines",[])):
             raise ValueError("Complete quantities first. Use 0 for unused lines.")
         if row["kind"] == "plan" and data.get("sheet"):
@@ -1235,7 +1256,7 @@ def reconcile(pid, identifier):
                 abort(404)
             reference = read_title("reference")
             amount, paid, credit = (integer_money(read_text(key)) for key in ("amount", "payments", "qb_credit"))
-            if paid + credit > max(0, amount):
+            if paid + credit + row["data"].get("tm_credit",0) > max(0, amount):
                 raise ValueError("Payments and credits exceed this invoice. Check the workspace and QuickBooks allocation.")
             if paid < 0 or credit < 0:
                 raise ValueError("Payments and credits must be zero or higher.")
@@ -1246,6 +1267,14 @@ def reconcile(pid, identifier):
                                due=validated_date(read_text("due")), reconciled_at=now(),
                                reconciled_by=g.user["name"])
             update(db, row, status="Reconciled", audience="client")
+            if g.space=="build":
+                allowances.sync_invoice(db,pid,row)
+                if row['data'].get('kind')=='Draw' and row['data'].get('period')=='7':
+                    used={k for inv in entries(db,pid,'invoice') if inv['status']!='Voided' for k in inv['data'].get('adjustments',[])}
+                    for adj in entries(db,pid,'change'):
+                        d=adj['data']
+                        if d.get('tm') and d['total']<0 and not d.get('settled_credit') and adj['id'] not in used:
+                            allowances.final_credit(db,pid,adj['id'],-d['total'])
         flash("QuickBooks reconciliation saved.", "success")
     except ValueError as error:
         flash(str(error), "error")
@@ -1456,6 +1485,7 @@ def remove_scope(pid):
         if writing:
             db.lock(pid)
         scope=[r for r in entries(db,pid,"spec") if (r["id"]==single if single else spec_template(r)==template)]
+        if any(r["data"].get("tm") for r in scope):abort(409)
         if not scope:
             abort(404)
         protected={}
@@ -1726,7 +1756,12 @@ def planning(pid):
         rows.sort(key=lambda r:(r["data"].get("start") or "9999",r["data"].get("sequence",999)))
         key="holidays."+pid
         holidays=source(db,key) or []
-        version=records.version([rows,holidays])
+        cfg=rules.config(db)
+        s=rules.settings(db,pid)
+        compare=g.user['role'] in MANAGEMENT or (g.user['role']=='client' and s['baseline'])
+        if mode=='baseline' and not compare:mode='timeline'
+        calendars={r['id']:rules.calendar_for(cfg,s,r['partner']) for r in rows}
+        version=records.version([rows,holidays,cfg,s])
         anchor=request.form.get("anchor",now()[:10])
         if request.method=="POST":
             if request.form.get("version")!=version:
@@ -1735,14 +1770,20 @@ def planning(pid):
             try:
                 for day in holidays:
                     date.fromisoformat(day)
-                preview=plan(rows,date.fromisoformat(anchor),holidays)
+                preview=plan(rows,date.fromisoformat(anchor),holidays,calendars)
             except (ValueError,OverflowError) as error:
                 abort(400,str(error))
             if request.form.get("confirm")=="yes":
                 if records.version([preview,holidays])!=request.form.get("preview"):
                     abort(409,"Dates changed. Preview again.")
+                if not rules.permitted(cfg,'approve'):abort(403)
                 for row,start,finish in preview:
+                    if row['status']=='Published' and row['data'].get('start'):
+                        row['data'].setdefault('baseline',[row['data'].get('start'),row['data'].get('finish') or row['data']['start']])
                     row["data"].update(start=start,finish=finish)
+                    if row['status']=='Published':
+                        if not any(row['data'].get('baseline',[])):row['data']['baseline']=[start,finish]
+                        rules.notify(db,pid,row,'change')
                     update(db,row)
                 records.save(db,key,holidays)
                 flash(f"{len(preview)} dates updated. Published tasks are visible immediately.","success")
@@ -1752,14 +1793,31 @@ def planning(pid):
         except (ValueError,OverflowError):
             abort(400)
         names={p["id"]:p["name"] for p in people(db,pid)} if g.user["role"] in MANAGEMENT else {}
+    preview_stamp=records.version([preview,holidays])
+    before=[]
+    after=[]
+    for r in rows:
+        d=r['data']
+        previous=d.get('baseline') or ['','']
+        finish=d.get('finish') or d.get('start')
+        if previous[-1]:before.append(previous[-1])
+        if finish:after.append(finish)
+        cal=calendars[r['id']]
+        r['variance']=rules.variance(previous[-1],finish,dict(cal,closed=cal['closed']+holidays)) if compare else None
+    original=max(before,default='')
+    current=max(after,default='')
+    pc=rules.calendar_for(cfg,s)
+    delta=rules.variance(original,current,dict(pc,closed=pc['closed']+holidays)) if compare else None
     return render_template("planning.html",project=project,kind="schedule",mode=mode,rows=rows,month=month,
-        weeks=weeks,slots=slots,version=version,preview=preview,stamp=records.version([preview,holidays]),
+        compare=compare,original=original,current=current,delta=delta,
+        weeks=weeks,slots=slots,version=version,preview=preview,stamp=preview_stamp,
         anchor=anchor,holidays=holidays,names=names)
 
 @app.route("/operations",methods=["GET","POST"])
 def operations():
     role=g.user["role"]
     today=date.fromisoformat(now()[:10])
+    alerts=[]
     tasks=[]
     period=request.args.get("period","open")
     counts=defaultdict(int)
@@ -1773,6 +1831,7 @@ def operations():
             "SELECT p.* FROM projects p JOIN members m ON p.id=m.project WHERE m.uid=? ORDER BY p.name",(g.user["id"],))
         for project in projects:
             rows=entries(db,project["id"],space="all")
+            alerts.extend((project,r,label) for r,label in coordination.inbox(db,project['id'],rows,g.user,today))
             by_id={r["id"]:r for r in rows}
             used={v for r in rows if r["kind"]=="invoice" and r["status"]!="Voided" for v in r["data"].get("adjustments",[])}
             for r in rows:
@@ -1796,11 +1855,11 @@ def operations():
                     active=False
                 if kind=="log":
                     active=bool(data.get("flag"))
-                if kind=="change" and status=="Accepted" and r["id"] not in used and role in FINANCE:
+                if kind=="change" and status=="Accepted" and r["id"] not in used and not data.get("settled_credit") and role in FINANCE:
                     status="Unbilled"
                     active=True
                 if kind=="invoice" and status=="Reconciled":
-                    active=data["posted_total"]>data.get("payments",0)+data.get("qb_credit",0)
+                    active=data["posted_total"]>data.get("payments",0)+data.get("qb_credit",0)+data.get("tm_credit",0)
                     status="Outstanding" if active else "Settled"
                 filters=["activity"]
                 if active:
@@ -1827,7 +1886,7 @@ def operations():
         tasks.sort(key=lambda r:r["updated"],reverse=True)
     else:
         tasks.sort(key=lambda r:r["due"] or "9999")
-    return render_template("operations.html",counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
+    return render_template("operations.html",alerts=alerts,counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
 
 def build_tasks(db, pid):
     if g.space != "build" or g.user["role"] not in MANAGEMENT | CREW:
@@ -2725,7 +2784,7 @@ def workflow_register():
     group=request.args.get('group','')
     rows=[r for r in workflow.RULES if (not group or r['group']==group) and
           (str(r['n'])==term if term.isdigit() else term in (r['title']+' '+r['body']).lower())]
-    return render_template('workflow.html',rows=rows,groups=workflow.GROUPS.values(),group=group)
+    return render_template('workflow.html',total_rules=len(workflow.RULES),rows=rows,groups=workflow.GROUPS.values(),group=group)
 
 @app.route('/p/<pid>/build-stages',methods=['GET','POST'])
 def build_stages(pid):
@@ -2937,3 +2996,88 @@ def design_steps(pid):
         return render_template('design_steps.html',project=project,flow=flow,primary=primary,decision=decision,
                 clients=clients,staff=staff,proposal=proposal,visit=visit,design=design,released=released,ready=ready,
                 version=version,phase=phase,at=now()[:16],tax_due=prorate(flow.get('fee',850000),flow.get('tax',1300)))
+
+from . import build_rules as rules, allowances
+
+@app.route('/company/build-settings',methods=['GET','POST'])
+def build_settings():
+    require_role({'operations','owner'})
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        if writing:
+            db.run("INSERT INTO settings(key,value) VALUES('directory.build-master','{}') ON CONFLICT(key) DO NOTHING")
+            db.run("UPDATE settings SET value=value WHERE key='directory.build-master'")
+        cfg=rules.config(db)
+        stamp=rules.stamp(cfg)
+        if writing:
+            try:rules.master(db,cfg)
+            except (ValueError,OverflowError):abort(400,'Check working days and exclusions.')
+            return redirect(url_for('build_settings'))
+        partners=db.all("SELECT id,name FROM users WHERE role IN ('trade','vendor') AND disabled=0 ORDER BY name")
+        return render_template('build_settings.html',cfg=cfg,version=stamp,partners=partners,roleset=rules.ROLES,events=rules.EVENTS)
+
+@app.route('/p/<pid>/allowances',methods=['GET','POST'])
+def tm_allowances(pid):
+    require_role(FINANCE)
+    if g.space!='build':abort(404)
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:db.lock(pid)
+        cfg=rules.config(db)
+        state=allowances.load(db,pid,cfg)
+        partners={m['id']:m['name'] for m in people(db,pid) if m['role']=='trade'}
+        for key,item in state['active'].items():
+            if 'original' not in item or not item.get('frozen'):
+                est=entry(db,item['group'],pid)['data']
+                item.update(original=est['cost'],markup=est['sell']-est['cost'])
+        refunds={}
+        for k,item in state['active'].items():
+            if item.get('change'):
+                adj=entry(db,item['change'],pid)['data']
+                if adj.get('refund_due') and not adj.get('refund_reference'):refunds[k]=adj['refund_due']
+        stamp=rules.stamp([cfg,state,partners,refunds])
+        if writing:
+            try:allowances.operate(db,project,state,cfg,partners)
+            except (ValueError,InvalidOperation) as e:abort(400,str(e))
+            return redirect(url_for('tm_allowances',pid=pid))
+        return render_template('allowances.html',project=project,kind='spec',s=state,version=stamp,
+            partners=partners,refunds=refunds,authorized=rules.permitted(cfg,'reconcile'),tax=project_defaults(db,pid).get('tax',1300))
+
+from . import coordination
+
+@app.route('/p/<pid>/coordination',methods=['GET','POST'])
+def coordinate(pid):
+    if g.space!='build':abort(404)
+    require_role(MANAGEMENT|CREW|PARTNERS)
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:db.lock(pid)
+        cfg=rules.config(db)
+        s=rules.settings(db,pid)
+        members=people(db,pid)
+        rows=entries(db,pid,'schedule')
+        tasks={r['id']:r for r in rows}
+        logs={r['id']:r for r in entries(db,pid,'log') if r['data'].get('delay_log') and visible(r,g.user)}
+        extra=source(db,'holidays.'+pid) or []
+        s['extra_dates']=extra
+        stamp=rules.stamp([s,cfg,rows,logs,members])
+        changes=None
+        if writing:
+            try:changes=coordination.process(db,project,s,cfg,rows,members,logs)
+            except (ValueError,OverflowError,IndexError,KeyError) as e:abort(400,str(e))
+            if changes is None:return redirect(url_for('coordinate',pid=pid))
+        notices=[]
+        if g.user['role'] in MANAGEMENT:
+            seen=set()
+            for i,n in reversed(list(enumerate(s['notices']))):
+                if n['task'] not in tasks or n['task'] in seen:continue
+                seen.add(n['task'])
+                if not n['sent']:
+                    notices.append((i,n,list(coordination.audiences(tasks[n['task']],members,cfg,s,n['event']))))
+        return render_template('coordination.html',project=project,kind='schedule',s=s,cfg=cfg,version=stamp,
+            notices=notices,approver=rules.permitted(cfg,'approve'),changes=changes,digest=records.version(changes),
+            tasks=[r for r in rows if (r['status']=='Published' or r['id'] in logs.get(request.args.get('edit'),{}).get('data',{}).get('affected',[])) and visible(r,g.user)],today=now()[:10],
+            partner=g.user['role'] in PARTNERS,logs=logs,edit=logs.get(request.args.get('edit'),{}).get('data',{}),
+            prefs=coordination.preferences(cfg,g.user['id']))

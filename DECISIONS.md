@@ -16,7 +16,7 @@ PMs can confirm or override physical progress. A linked Build schedule task supp
 
 How should remaining labour and costs be forecast? Options include budget balance, productivity, PM estimate, crew capacity or a combination. No automatic profitability adjustment has been approved.
 
-## Workflow questions 1–196
+## Workflow questions 1–250
 
 The separate workflow series lives in portal/workflow.txt, one answer per line, ordered by question number. Append new decisions without reordering existing entries. Corrections replace prior choices at the same number. This records business requirements independently of implementation.
 
@@ -24,4 +24,9 @@ Workflow 5 and 11 set two included revisions, further revisions by approved hour
 
 The Build checklist is manual. The footing worksheet uses saved calibrated paths or manual measurements and transfers a verified draft once. Geometry, additional stake overlaps and material availability require estimator review. The Design steps page is for existing projects. It does not send invitations, create appointments in external calendars or post accounting transactions.
 
-Workflow checkpoint 196 completed. Resume at 197. Questions 163–196 are integrated into the footing worksheet. Shared pour numbers combine placements. Blank dates assume no winter charge. Review dressed course heights and verify reinforcement against engineering. Rebar rates require estimator input. Existing transferred estimates are unchanged.
+Workflow checkpoint 250 completed. Resume at 251. Questions 163–196 are integrated into the footing worksheet. Shared pour numbers combine placements. Blank dates assume no winter charge. Review dressed course heights and verify reinforcement against engineering. Rebar rates require estimator input. Existing transferred estimates are unchanged.
+
+## Implementation checkpoint 250
+Workflow decisions 197–250 cover preliminary pad and reinforcement quantities, T&M allowances and evidence, schedule controls and weather impacts. Review starter excavation wording, durations, dependencies and working calendars in Company Settings before use. Enter actual office closure dates, including holidays. One project footing package carries the wire roll and spare corner pair (when corners exist). Preliminary pad cuts use full dimensions and a rectangular equivalent for traced shapes. Verify separately against the engineer's layout.
+
+The portal records costs and prepares adjustments. Finance still posts and records QuickBooks transactions and refunds externally. Schedule publication and revised dates use reviewed in-app recipient lists. Seven-day reminders appear in Operations for active assignments. Weather uses available current station values, with manual input if missing. Review lost working days before applying impacts. Record corrections do not reapply approved delays. Resume the interview at 251.

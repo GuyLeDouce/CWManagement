@@ -64,7 +64,7 @@ def apply_layout(db, pid, author, kind, key):
             if token not in existing:
                 data = dict(sequence=i,layout_row=token,workdays=task["workdays"],milestone="",start="",finish="",
                             predecessors=[ids[j-1] for j in task["after"]])
-                existing[token] = insert(db,pid,kind,task["title"],author,data=data)
+                existing[token] = insert(db,pid,kind,task["title"],author,data=data,audience="shared" if task.get("show") else "internal")
                 count += 1
             ids.append(existing[token])
         return count

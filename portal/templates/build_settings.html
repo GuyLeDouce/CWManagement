@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% from 'build_inputs.html' import token,calendar,fields with context %}
+{% macro prefs(c) %}<div class="buttons">{% for key,name in events.items() %}<label class="checkbox"><input type="checkbox" name="events" value="{{ key }}" {{ 'checked' if key in c.events }}>{{ name }}</label>{% endfor %}</div><label>Confirmation<select name="confirm">{% for v in ['Off','Optional','Required'] %}<option {{ 'selected' if v==c.confirm }}>{{ v }}</option>{% endfor %}</select></label>{% endmacro %}
+{% block body %}
+<h1>Build settings</h1>
+<form method="post" class="stack">{{ token() }}
+<section class="card stack"><h2>Permissions</h2>{% for key,label in [('reconcile','Complete, reconcile and publish allowances'),('approve','Approve schedule changes')] %}<strong>{{ label }}</strong><div class="buttons">{% for role,name in roleset.items() %}<label class="checkbox"><input type="checkbox" name="{{ key }}" value="{{ role }}" {{ 'checked' if role in cfg[key] }}>{{ name }}</label>{% endfor %}</div>{% endfor %}</section>
+<section class="card stack"><h2>Company working calendar</h2>{{ calendar(cfg) }}<h2>Trade notifications</h2>{{ prefs(cfg) }}</section>
+<details class="card"><summary>Excavation master scope and schedule</summary><label>General exclusions<textarea name="general">{{ cfg.general }}</textarea></label>{% for t in cfg.templates %}<h3>{{ t.name }} · {{ t.stage }}</h3>{{ fields(t,loop.index0,cfg.templates) }}{% endfor %}</details>
+<button class="btn" name="action" value="master">Save company defaults</button></form>
+<h2>Subcontractor overrides</h2>{% for p in partners %}{% set c=cfg.trades.get(p.id,cfg) %}<details class="card"><summary>{{ p.name }} · {{ 'Custom' if p.id in cfg.trades else 'Company defaults' }}</summary>
+<form method="post" class="stack">{{ token() }}<input type="hidden" name="action" value="partner"><input type="hidden" name="trade" value="{{ p.id }}">{{ prefs(c) }}
+<label class="checkbox"><input type="checkbox" name="override" {{ 'checked' if c.calendar }}>Override working calendar</label>{{ calendar(c.calendar or cfg) }}<div class="buttons"><button class="btn">Save override</button><button class="btn secondary" name="reset" value="1">Use defaults</button></div></form></details>{% endfor %}
+{% endblock %}

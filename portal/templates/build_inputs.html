@@ -1,0 +1,9 @@
+{% macro token() %}<input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ version }}">{% endmacro %}
+{% macro calendar(c) %}<div class="buttons">{% for day in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<label class="checkbox"><input type="checkbox" name="days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0|string in c.days }}>{{ day }}</label>{% endfor %}</div>
+<label>Statutory holidays and shutdowns · enter each closed date as YYYY-MM-DD, separated by spaces<textarea name="closed" rows="2">{{ c.closed|join(' ') }}</textarea></label>{% endmacro %}
+{% macro fields(t,i,rows) %}
+<div class="two-col"><label>Inclusions<textarea name="include{{ i }}">{{ t.include }}</textarea></label><label>Exclusions<textarea name="exclude{{ i }}">{{ t.exclude }}</textarea></label>
+<label>Working days<input type="number" name="duration{{ i }}" min="1" max="365" required value="{{ t.duration }}"></label>
+<label>Predecessors<select multiple name="prior{{ i }}">{% for other in rows if other.name!=t.name %}{% set j=rows.index(other) %}<option value="{{ j }}" {{ 'selected' if j in t.prior }}>{{ other.name }}</option>{% endfor %}</select></label></div>
+<label class="checkbox"><input type="checkbox" name="show{{ i }}" {{ 'checked' if t.show }}>Show individual task to client</label>
+{% endmacro %}

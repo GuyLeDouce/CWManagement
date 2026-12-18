@@ -18,7 +18,7 @@
 {% macro task(t) %}
 <div class="repeat-row"><input type="hidden" name="task_id" value="{{ t.id }}">
 <label><span class="task-number">Task</span><input name="task" value="{{ t.title }}" required></label>
-<label>Workdays<input type="number" min="0" max="3650" name="days" value="{{ t.workdays }}"></label>
+<label>Client visibility<select name="visibility"><option value="internal">Internal task</option><option value="shared" {{ 'selected' if t.show }}>Client-visible stage or task</option></select></label><label>Workdays<input type="number" min="0" max="3650" name="days" value="{{ t.workdays }}"></label>
 <label>Predecessor numbers<input name="after" value="{{ t.after|default([])|join(', ') }}" placeholder="1, 2"></label>
 <button type="button" class="text-button" data-remove-row>Remove</button></div>
 {% endmacro %}

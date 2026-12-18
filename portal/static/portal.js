@@ -28,7 +28,13 @@ if (weather) {
     .then((response) => response.ok ? response.json() : null)
     .then((result) => {
       if (result?.observation && value && !value.value) {
-        value.value = result.observation.summary;
+        const day=weather.querySelector('input[name=day]')
+        if(day && day.value!==day.defaultValue)return
+        value.value = result.observation.summary
+        for(const key of ['rain','wind']){
+          const field=weather.querySelector('[name="'+key+'"]')
+          if(field&&!field.value&&result.observation[key])field.value=result.observation[key]
+        }
       }
     })
     .catch(() => {});

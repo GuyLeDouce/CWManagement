@@ -1,7 +1,9 @@
 {% extends 'base.html' %}
 {% block body %}
 <div class="page-head"><h1>Schedule</h1><a class="btn" href="{{ url_for('module',pid=project.id,kind='schedule') }}">Tasks</a></div>
-<nav class="spaces">{% for key,label in [('timeline','Gantt'),('calendar','Calendar'),('baseline','Baseline')] %}<a class="{{ 'current' if mode==key }}" href="{{ url_for('planning',pid=project.id,month=month,mode=key) }}">{{ label }}</a>{% endfor %}</nav>
+<nav class="spaces">{% for key,label in [('timeline','Adjusted Gantt'),('calendar','Calendar'),('baseline','Baseline')] if key!='baseline' or compare %}<a class="{{ 'current' if mode==key }}" href="{{ url_for('planning',pid=project.id,month=month,mode=key) }}">{{ label }}</a>{% endfor %}</nav>
+{% if compare %}<section class="card rollup"><h2>Projected completion · {{ current or 'Unscheduled' }}</h2>Baseline {{ original or 'Not published' }} · {{ '%+d working days'|format(delta) if delta is not none else 'Awaiting dates' }}<p>Grey bars show the first published dates. Teal bars show current dates.</p></section>{% endif %}
+{% if g.space=='build' and g.user.role!='client' %}<p><a class="btn secondary" href="{{ url_for('coordinate',pid=project.id) }}">Schedule coordination</a></p>{% endif %}
 {% if is_management %}<details class="card rollup" {{ 'open' if preview is not none }}><summary>Plan dependent dates</summary>
 <p>Push unfinished work forward from the selected date. Later planned starts are kept. Dependent work begins on the next working day. Undated standalone milestones stay unscheduled.</p>
 <form method="post" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}"><label>Earliest start<input type="date" name="anchor" value="{{ anchor }}" required></label><label>Project holidays · YYYY-MM-DD separated by spaces<input name="holidays" value="{{ holidays|join(' ') }}"></label><button class="btn secondary">Preview changes</button>
@@ -10,8 +12,8 @@
 <div class="table-scroll cw-scroll"><table class="planning">
 {% if mode=='calendar' %}<thead><tr>{% for name in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<th>{{ name }}</th>{% endfor %}</tr></thead>
 {% for week in weeks %}<tr>{% for day in week %}<td class="day"><b>{{ day.day }}</b>{% for r in slots[day|string] %}<a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">{{ r.title }}</a>{% endfor %}</td>{% endfor %}</tr>{% endfor %}
-{% else %}<thead><tr><th>Task</th><th>Progress</th>{% if mode=='baseline' %}<th>At publication</th><th>Current</th>{% else %}{% for day in slots if day.startswith(month) %}<th>{{ day[-2:] }}</th>{% endfor %}{% endif %}</tr></thead>
-{% for r in rows %}<tr><td><a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">{{ r.title }}</a><small>{{ names.get(r.partner,'') }} · {{ r.status }}</small></td><td>{{ 100 if r.status=='Complete' else r.data.get('progress',0) }}%</td>
-{% if mode=='baseline' %}<td>{{ r.data.get('baseline',[])|join(' – ') or '—' }}</td><td>{{ r.data.start }} – {{ r.data.finish }}</td>{% else %}{% for day in slots if day.startswith(month) %}<td class="{{ 'bar' if r in slots[day] }} {{ 'done' if r.status=='Complete' }}"></td>{% endfor %}{% endif %}</tr>{% endfor %}
+{% else %}<thead><tr><th>Task</th><th>Progress</th>{% if mode=='baseline' %}<th>At publication</th><th>Current</th><th>Working days ±</th>{% if is_management %}<th>Weather days</th>{% endif %}{% else %}{% for day in slots if day.startswith(month) %}<th>{{ day[-2:] }}</th>{% endfor %}{% endif %}</tr></thead>
+{% for r in rows %}<tr><td><a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">{{ r.title }}</a><small>{{ r.data.stage }} {{ names.get(r.partner,'') }} · {{ r.status }}</small></td><td>{{ 100 if r.status=='Complete' else r.data.get('progress',0) }}%</td>
+{% if mode=='baseline' %}<td>{{ r.data.get('baseline',[])|join(' – ') or '—' }}</td><td>{{ r.data.start }} – {{ r.data.finish }}</td><td>{{ '%+d'|format(r.variance) if r.variance is not none else '—' }}</td>{% if is_management %}<td>{{ r.data.get('weather_days',0) }}</td>{% endif %}{% else %}{% for day in slots if day.startswith(month) %}<td class="{{ 'bar' if r in slots[day] }} {{ 'first-publish' if compare and r.data.baseline and r.data.baseline[0] and r.data.baseline[0]<=day<=(r.data.baseline[1] or r.data.baseline[0]) }} {{ 'done' if r.status=='Complete' }}"></td>{% endfor %}{% endif %}</tr>{% endfor %}
 {% endif %}</table></div></section>
 {% endblock %}

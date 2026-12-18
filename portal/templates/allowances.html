@@ -1,0 +1,37 @@
+{% extends 'base.html' %}{% from 'build_inputs.html' import token,fields with context %}
+{% macro partner(name,current='') %}<label>Subcontractor<select name="{{ name }}"><option value="">Assign later</option>{% for k,n in partners.items() %}<option value="{{ k }}" {{ 'selected' if current==k }}>{{ n }}</option>{% endfor %}</select></label>{% endmacro %}
+{% block body %}
+<div class="page-head"><h1>Uncontrollable allowances</h1><a href="{{ url_for('worksheet',pid=project.id) }}">Estimate worksheet</a></div>
+<div class="stack">
+{% if not s.built %}<form method="post" class="card stack">{{ token() }}<h2>Excavation · time and material</h2>
+<p>Enter direct costs before HST. Building creates estimate, scope and schedule drafts. Review exclusions, durations and dependencies first. These starting values are editable. Creating drafts locks the category list.</p>{{ partner('partner',s.partner) }}
+{% for t in s.rows %}{% set i=loop.index0 %}<div class="two-col"><label>{{ t.name }}<select name="mode{{ i }}">{% for v in ['Exclude','Include','N/A'] %}<option {{ 'selected' if t.mode==v }}>{{ v }}</option>{% endfor %}</select></label><label>Allowance ($)<input type="number" min="0" step=".01" name="cost{{ i }}" value="{{ t.cost/100 if t.cost else '' }}"></label></div><details><summary>{{ t.stage }} · {{ t.duration }} days · Edit scope and schedule</summary>{{ fields(t,i,s.rows) }}</details>{% endfor %}
+<label>General excavation exclusions<textarea name="general">{{ s.general }}</textarea></label>
+<div class="buttons"><button class="btn secondary" name="action" value="save">Save project choices</button><button class="btn" name="action" value="build">Create project drafts</button></div></form>
+{% elif not s.bills or not s.partner %}<form class="card" method="post">{{ token() }}{{ partner('partner',s.partner) }}<button class="btn" name="action" value="assign">Assign excavation contractor</button></form>{% endif %}
+<details class="card"><summary>Add an uncontrollable allowance outside excavation</summary><form method="post" class="stack">{{ token() }}<label>Category<input name="category" required></label><label>Selection<input name="name" required></label><label>Scope<textarea name="include" required></textarea></label><label>Net allowance<input type="number" name="cost" min=".01" step=".01" required></label>{{ partner('partner') }}<button class="btn" name="action" value="custom">Create allowance</button></form></details>
+{% if s.active %}
+<details class="card"><summary>Record subcontractor invoice</summary>
+<form method="post" enctype="multipart/form-data" class="stack">{{ token() }}{{ partner('vendor',s.partner) }}
+<div class="two-col"><label>Invoice reference<input name="reference" required></label><label>Amount<input type="number" name="amount" min=".01" step=".01" required></label>
+<label>Basis<select name="basis"><option value="net">Before HST</option><option value="gross">Including HST</option></select></label>
+<label>HST %<input type="number" name="tax" step=".01" value="{{ tax/100 }}" required></label></div>
+<label>Allocate by<select name="method"><option value="net">Pre-tax dollars</option><option value="percent">Percentage</option></select></label>
+{% for key,item in s.active.items() if item.stage in ['Pending','In Progress','Awaiting Final Costs'] %}<label>{{ item.title }} · {{ partners.get(item.partner,'Unassigned') }}<input type="number" name="alloc{{ key }}" min=".01" step=".01"></label>{% endfor %}
+<label>Internal invoice copy<input type="file" name="document"></label><button class="btn" name="action" value="bill">Validate and post costs</button></form></details>
+{% for b in s.bills %}<details class="card"><summary>{{ partners.get(b.vendor) }} · {{ b.ref }} · {{ money(b.net) }} + {{ money(b.tax) }} HST</summary>{% for k,v in b.parts.items() %}<p>{{ s.active[k].title }} · {{ money(v) }}</p>{% endfor %}</details>{% endfor %}
+{% for key,item in s.active.items() %}
+<section class="card stack"><div class="page-head"><h2><a href="{{ url_for('detail',pid=project.id,identifier=key) }}">{{ item.title }}</a></h2><strong>{{ item.stage }}</strong></div>
+<p>{{ partners.get(item.partner,'Unassigned') }} · Original cost {{ money(item.original) }} · Fixed markup {{ money(item.markup) }} · Recorded costs {{ money(item.actual) }}</p>
+{% if item.stage in ['Internal Review','Reconciled','Invoiced'] %}<strong>Adjustment before HST {{ money(item.actual-item.original) }} · Final client price {{ money(item.actual+item.markup) }}</strong>{% endif %}
+{% if key in refunds and authorized %}<form method="post" class="stack">{{ token() }}<input type="hidden" name="item" value="{{ key }}"><label>Refund due {{ money(refunds[key]) }} · QuickBooks refund reference<input required name="reference"></label><button name="action" value="refund" class="btn">Record completed refund</button></form>{% endif %}
+{% if item.change %}<a href="{{ url_for('detail',pid=project.id,identifier=item.change) }}">Review published adjustment</a>{% endif %}
+{% if item.stage not in ['Reconciled','Invoiced'] %}
+<form method="post" enctype="multipart/form-data">{{ token() }}<input type="hidden" name="item" value="{{ key }}"><label>Internal supporting record<input type="file" name="document" required></label><button class="btn secondary" name="action" value="document">Attach record</button></form>
+{% endif %}
+<form method="post" class="stack">{{ token() }}<input type="hidden" name="item" value="{{ key }}">
+{% for doc in item.docs %}<div class="buttons"><a href="{{ url_for('download',pid=project.id,identifier=doc) }}">Supporting file {{ loop.index }}</a>{% if authorized and item.stage=='Internal Review' %}<label class="checkbox"><input type="checkbox" name="share" value="{{ doc }}">Share entire file with client</label>{% endif %}</div>{% endfor %}
+{% if authorized %}
+{% if item.stage=='Internal Review' %}<label class="checkbox"><input type="checkbox" name="verify">Final costs verified, including any zero-cost entries. Publish to client without a client decision.</label><div class="buttons"><button name="action" value="return" class="btn secondary">Reopen costs</button><button class="btn" name="action" value="publish">Publish adjustment</button></div>
+{% elif item.stage in ['Pending','In Progress','Awaiting Final Costs'] %}{% set next={'Pending':['start','Start work'],'In Progress':['finish','Confirm work complete'],'Awaiting Final Costs':['review','Review final costs']}[item.stage] %}<button class="btn" name="action" value="{{ next[0] }}">{{ next[1] }}</button>{% endif %}{% endif %}</form>
+</section>{% endfor %}{% endif %}</div>{% endblock %}

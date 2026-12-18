@@ -1,0 +1,49 @@
+{% extends 'base.html' %}{% from 'build_inputs.html' import token,calendar with context %}
+{% block body %}
+<div class="page-head"><h1>Schedule coordination</h1><a href="{{ url_for('planning',pid=project.id) }}">View Gantt</a></div>
+<div class="stack">
+{% if changes is not none %}<form method="post" class="card stack">{{ token() }}<h2>Review affected dates</h2>
+{% for key in ['response','delay','lost_days'] %}<input type="hidden" name="{{ key }}" value="{{ request.form.get(key,'') }}">{% endfor %}
+<input type="hidden" name="hash" value="{{ digest }}">
+{% for x in changes %}<div class="two-col"><label>{{ x.title }} · {{ x.old }} to {{ x.end }}<input type="date" name="move{{ x.id }}" value="{{ x.start }}"></label><strong>Revised finish · {{ x.finish }}</strong></div>{% else %}<p>No dates will shift.</p>{% endfor %}
+<div class="buttons"><button class="btn secondary" name="action" value="preview">Preview edits</button><button class="btn" name="action" value="confirm">Confirm revised schedule</button></div></form>{% endif %}
+{% if partner %}
+<p>Schedule confirmation · {{ prefs.confirm }}</p>
+{% for r in tasks if r.partner==g.user.id %}<form method="post" class="card stack">{{ token() }}<input type="hidden" name="task" value="{{ r.id }}">
+<h2>{{ r.title }} · {{ r.data.start }} – {{ r.data.finish }}</h2><label>Response<select name="reply">{% for v in ['Confirm','Decline','Propose dates','Comment'] %}<option>{{ v }}</option>{% endfor %}</select></label>
+<label>Proposed start<input type="date" name="proposed"></label><label>Comment<textarea name="comment"></textarea></label>
+<button class="btn" name="action" value="respond">Submit response</button></form>{% else %}<p>No upcoming assignments.</p>{% endfor %}
+{% endif %}
+{% if is_management or partner %}
+<section class="card"><h2>Subcontractor responses</h2>
+{% for x in s.responses|reverse if is_management or x.by==g.user.id %}<p><strong>{{ x.title }} · {{ x.name }}</strong> · {{ x.reply }} {{ x.proposed }} {{ x.decision }}<br>{{ x.comment }}</p>
+{% if approver and x.proposed and not x.decision %}<form method="post" class="buttons">{{ token() }}<input type="hidden" name="response" value="{{ x.id }}"><button class="btn" name="action" value="preview">Preview impact</button><button class="btn secondary" name="action" value="decline">Decline</button></form>{% endif %}{% else %}<p>No responses yet.</p>{% endfor %}</section>
+{% endif %}
+{% if not partner %}
+<details class="card" {{ 'open' if edit or request.args.get('weather') }}><summary>Job Log · record a weather delay</summary>
+<form class="stack" method="post" enctype="multipart/form-data" {% if not edit %}data-weather-url="{{ url_for('weather',pid=project.id) }}"{% endif %}>{{ token() }}<input type="hidden" name="log" value="{{ request.args.get('edit','') }}">
+{% if edit.applied %}<p>Correcting the record leaves previously approved dates intact. Review further schedule changes separately.</p>{% endif %}
+<div class="two-col"><label>Date<input name="day" type="date" value="{{ edit.day or today }}" required></label><label>Location<input name="location" value="{{ edit.location or project.address }}"></label>
+{% for key,name in [('weather','Temperature / station'),('rain','Precipitation'),('wind','Wind')] %}<label>{{ name }}<input name="{{ key }}" value="{{ edit.get(key,'') }}"></label>{% endfor %}
+{% for key,name in [('hours','Working hours lost'),('staff','Employee downtime · person-hours'),('trades','Subcontractor downtime · person-hours')] %}<label>{{ name }}<input type="number" name="{{ key }}" value="{{ edit.get(key,0) }}" min="0" step=".01" required></label>{% endfor %}</div>
+<label class="checkbox"><input type="checkbox" name="all" {{ 'checked' if edit.project_wide }}>All published work active on this date</label>
+<label>Or choose affected tasks<select multiple name="affected">{% for t in tasks %}<option value="{{ t.id }}" {{ 'selected' if t.id in edit.affected }}>{{ t.title }} · {{ t.data.start }} – {{ t.data.finish }}</option>{% endfor %}</select></label>
+<label>Notes<textarea name="notes">{{ edit.notes }}</textarea></label><label>Site photos<input type="file" multiple accept="image/*" name="photo"></label>
+<button class="btn" name="action" value="weather">Save Job Log entry</button></form></details>
+{% for k,r in logs.items() %}<section class="card"><h3><a href="{{ url_for('detail',pid=project.id,identifier=k) }}">{{ r.title }}</a> · {{ r.data.hours }} hours</h3>
+{% if r.data.applied %}<p>{{ r.data.lost_days }} working days · Approved by {{ r.data.approver }}</p>{% if approver %}<a href="{{ url_for('coordinate',pid=project.id,edit=k) }}">Correct weather record</a>{% endif %}
+{% else %}{% if is_management or r.author==g.user.id %}<a href="{{ url_for('coordinate',pid=project.id,edit=k) }}">Edit delay</a>{% endif %}
+{% if approver %}<form method="post" class="buttons">{{ token() }}<input type="hidden" name="delay" value="{{ k }}"><label>Working days to add<input type="number" name="lost_days" min="0" max="365" required></label><button class="btn" name="action" value="preview">Preview impact</button></form>{% endif %}{% endif %}</section>{% endfor %}
+{% endif %}
+{% if is_management %}
+<section class="card stack"><h2>Recipient preview · Operations inbox</h2>
+{% for i,n,targets in notices %}<form method="post" class="stack">{{ token() }}<input type="hidden" name="index" value="{{ i }}"><strong>{{ n.title }} · {{ n.event }} · {{ n.start }} – {{ n.finish }}</strong><div class="buttons">
+{% for m in targets %}<label class="checkbox"><input type="checkbox" name="recipient" value="{{ m.id }}" {{ 'checked' if m.role in ['trade','vendor','client'] }}>{{ m.name }} · {{ m.role }}</label>{% endfor %}</div>
+<button name="action" value="send" class="btn secondary">Send to selected inboxes</button></form>{% else %}<p>No changes awaiting notification.</p>{% endfor %}</section>
+<details class="card"><summary>Project calendar and client visibility</summary>
+<form method="post" class="stack">{{ token() }}
+<label class="checkbox"><input type="checkbox" name="baseline" {{ 'checked' if s.baseline }}>Allow clients to compare published dates</label>
+<label class="checkbox"><input type="checkbox" name="client_notes" {{ 'checked' if s.client_notes }}>Offer notifications for client-visible milestone or completion changes</label>
+<label class="checkbox"><input type="checkbox" name="override" {{ 'checked' if s.calendar }}>Override company working calendar for this project</label>{{ calendar(s.calendar or cfg) }}
+<button class="btn" name="action" value="settings">Save project settings</button></form></details>{% endif %}
+</div>{% endblock %}

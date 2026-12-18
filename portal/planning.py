@@ -13,7 +13,7 @@ def end_date(start,days,holidays):
         cursor=workday(cursor+timedelta(days=1),holidays)
     return cursor
 
-def plan(rows, anchor, holidays):
+def plan(rows, anchor, holidays, calendars=None):
     dates={}
     pending={row["id"]:row for row in rows}
     output=[]
@@ -38,7 +38,10 @@ def plan(rows, anchor, holidays):
             start=max([anchor]+[day+timedelta(days=1) for day in prior])
             if data.get("start"):
                 start=max(start,date.fromisoformat(data["start"]))
-            start=workday(start,holidays)
+            from .build_rules import shift
+            cal=dict((calendars or {}).get(rid,dict(days=list("01234"),closed=[])))
+            cal["closed"]=list(set(cal["closed"])|set(holidays))
+            start=shift(start,0,cal)
             days=data.get("workdays") or 0
             if not days and data.get("finish") and data.get("start"):
                 old=date.fromisoformat(data["start"])
@@ -46,7 +49,7 @@ def plan(rows, anchor, holidays):
                 if span>5000:
                     raise ValueError("Check the task duration.")
                 days=sum((old+timedelta(days=i)).weekday()<5 for i in range(span+1))
-            finish=end_date(start,days or 1,holidays)
+            finish=shift(start,(days or 1)-1,cal)
             dates[rid]=finish
             if data.get("start")!=str(start) or data.get("finish")!=str(finish):
                 output.append((row,str(start),str(finish)))

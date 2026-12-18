@@ -24,7 +24,13 @@ def latest_observation(latitude, longitude):
                 (loc[0][1] - latitude) ** 2 + ((loc[0][0] - longitude) * .72) ** 2, 5))
             station = observed.get("stn_nam") or observed.get("stn_id") or "nearby station"
             text = f'{observed["air_temp"]:.1f} °C · {station}'
-            return {"summary": text, "station": station, "observed": observed.get("date_tm"),
+            def reading(prefixes):
+                for key,value in observed.items():
+                    if key.startswith(prefixes) and isinstance(value,(int,float)):
+                        return f"{key}: {value}"
+                return ""
+            return {"rain":reading(("pcpn_amt","precip_amt","rainfall","precipitation")),
+                    "wind":reading(("wind_speed","wind_spd","wnd_spd","wind_gust")),"summary": text, "station": station, "observed": observed.get("date_tm"),
                     "source": "Environment and Climate Change Canada"}
     except (OSError, ValueError, KeyError, TypeError):
         return None

@@ -103,7 +103,9 @@ def edit_schedule(record):
     form = request.form
     tasks = []
     valid = {task["id"] for task in record["tasks"]}
+    visibility=iter(form.getlist("visibility"))
     for name,days,after,identifier in zip(*(form.getlist(k) for k in ("task","days","after","task_id")),strict=True):
+        show=next(visibility,"internal")=="shared"
         if not name.strip():
             continue
         if identifier and identifier not in valid:
@@ -113,7 +115,7 @@ def edit_schedule(record):
         prior = [int(s.strip()) for s in after.split(",") if s.strip()]
         if not 0<=days<=3650 or any(i<1 or i>len(tasks) for i in prior):
             raise ValueError("Use 0–3650 workdays and only earlier task numbers as predecessors.")
-        tasks.append(dict(id=identifier or uid(),title=name.strip(),workdays=days,after=prior))
+        tasks.append(dict(id=identifier or uid(),title=name.strip(),workdays=days,after=prior,show=show))
     record["tasks"] = tasks
 
 

@@ -46,11 +46,15 @@ class FootingCosts(unittest.TestCase):
         b=dict(mode='Pad',length=3,width=48,depth=12,pads=2)
         result=calc(b)
         data=items(result)
+        self.assertEqual(result['grid_count'],18)
+        self.assertEqual(result['details'][0]['cross'],4)
+        self.assertEqual(result['details'][0]['cut'],51)
+        self.assertEqual(data['wire'],(1,None))
         self.assertEqual(data['padfix1'],(28,4))
         self.assertEqual(data['padhours1'],(11.2,70))
         self.assertEqual(data['stakes'],(2,30))
         self.assertEqual(result['details'][0]['dressed'],11.25)
-        for key in ['fabric','cross','bar10','bar20','bends']:
+        for key in ['fabric','bends']:
             self.assertNotIn(key,data)
         for depth in [6,8,10,12]:
             self.assertEqual(calc(dict(b,depth=depth))['details'][0]['sizes'],'2×'+str(depth))
@@ -60,12 +64,12 @@ class FootingCosts(unittest.TestCase):
 
     def test_reinforcement(self):
         result=calc(dict(length=38,corners=2))
-        self.assertEqual((result['dowels'],result['bends']),(14,4))
-        self.assertEqual(items(result)['bends'],(4,None))
-        self.assertEqual(items(result)['bar20'],(6,None))
+        self.assertEqual((result['dowels'],result['bends']),(14,6))
+        self.assertEqual(items(result)['bends'],(6,None))
+        self.assertEqual(items(result)['bar20'],(7,None))
         self.assertEqual(items(result)['bar10'],(1,None))
         # Two 17 ft bars each yield a 3 ft dowel. Three more dowels fit in ten feet.
-        self.assertEqual(items(calc(dict(length=17)))['bar10'],(1,None))
+        self.assertEqual(items(calc(dict(length=17)))['bar10'],(2,None))
 
     def test_dates_and_conflicts(self):
         for day,expected in [('11-30',False),('12-01',True),('03-31',True),('04-01',False)]:

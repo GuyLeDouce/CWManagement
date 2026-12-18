@@ -20,11 +20,13 @@
 <label>Placement<select name="pump{{ i }}"><option value="yes">Overhead pump</option><option value="no" {{ 'selected' if r.get('pump')==false }}>Without pump</option></select></label>
 <label>Pad courses in inches<input name="courses{{ i }}" value="{{ r.courses }}" placeholder="Auto to 12″ · e.g. 8+10 above 12″"></label></div>
 <details><summary>Steps, additional corners, stake deductions and pad copies</summary>
-<p>Trace vertices count as corners. Enter only additional corners. Deduct extra stakes already covered by standard positions. Pads use their perimeter for rail lengths and do not include strip fabric or crosspieces.</p>
+<p>Trace vertices count as corners. Enter only additional corners. Deduct extra stakes already covered by standard positions. Pads use their perimeter for rail lengths and use two temporary crosspieces each without strip fabric.</p>
 <div class="two-col">{{ number('steps'~i,'Step transitions',r.get('steps',0),1) }}
 {{ number('corners'~i,'Extra corners',r.get('corners',0),1) }}
 {{ number('deduct'~i,'Overlapping additional stakes',r.get('deduct',0),1) }}
 {{ number('pads'~i,'Identical pads',r.get('pads',1),1) }}
+{{ number('pad_dowels'~i,'Engineered dowels per pad',r.get('pad_dowels',0),1) }}
+{{ number('dowel_length'~i,'Pad dowel length (ft)',r.get('dowel_length',3)) }}
 {{ number('padstakes'~i,'Override stakes per pad · 0 = eight',r.get('padstakes',0),1) }}</div>
 <label>Drawing or reinforcement reference<input name="note{{ i }}" value="{{ r.note }}"></label></details>
 <label class="checkbox"><input type="checkbox" name="remove{{ i }}">Remove section when saved</label></fieldset>
@@ -44,13 +46,13 @@
 {% for n,p in result.pours.items() %}<tr><td>{{ n }}</td><td>{{ p.date or 'Undated · check season' }}</td><td>{{ 'Yes' if p.pump else 'No' }}</td><td>{{ p.net }}</td><td>{{ p.ordered }}</td><td>{{ p.billed }}</td><td>{{ '25%' if p.winter else 'None' }}</td></tr>{% endfor %}</table></div>
 <p>7.5% waste, then 1 yd³ per overhead pump pour. Round up to 0.5 m³ and bill at least 4 m³ per pour. Winter protection applies Dec 1–Mar 31 to supply and labour only.</p>
 {% for d in result.details %}{% if d.dressed %}<p>{{ d.name }} · {{ d.sizes }} · dressed height {{ d.dressed }}″ for {{ d.depth }}″ pad. {% if d.dressed < d.depth %}<strong>Confirm forming detail or override courses to cover the difference.</strong>{% endif %}</p>{% endif %}{% endfor %}
-<p>Preliminary strip reinforcement · two rows, 24″ inline laps, {{ result.dowels }} three-foot dowels including two extra per corner, {{ result.bends }} preformed bars. Stock includes dowels. Confirm reinforcement and 25 MPa mix against engineered plans.</p>
+<p>Preliminary strip reinforcement · two rows, 24″ inline laps, {{ result.dowels }} three-foot dowels including two extra per corner, {{ result.bends }} preformed bars. Includes two spares when corners are present. Straight stock includes dowels and 10% reserve after cut optimization. Pads · {{ result.grid_count }} bars in bottom mats at 12″ each way, full dimensions before cover. Traced pads use longest edge × equivalent width. Check irregular outlines. Suspend steel from crosspieces with one roll of tie wire per project. Confirm reinforcement and 25 MPa mix against engineered plans.</p>
 {% if missing %}<p class="notice">Pricing incomplete. Enter local unit costs for {{ missing|join(', ') }}.</p>{% endif %}
 <form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
 <div class="table-scroll"><table><tr><th>Cost item</th><th>Order quantity</th><th>Unit cost ($)</th><th>Extended</th></tr>
 {% for l in result.lines %}<tr><td>{{ l.name }}</td><td>{{ l.quantity }} {{ l.unit }}</td><td><input type="number" name="price{{ l.key }}" aria-label="{{ l.name }}" min=".01" step=".01" value="{{ l.rate }}">{% if l.choices %}<select data-quote-rate aria-label="Use vendor price for {{ l.name }}"><option value="">Use vendor price…</option>{% for r in l.choices %}<option value="{{ r.price/100 }}">{{ r.vendor }} · {{ money(r.price) }} · {{ r.at[:10] }}</option>{% endfor %}</select>{% endif %}</td><td>{{ money(l.amount) if l.amount is defined else 'Pending' }}{% if l.contingency %}<br><small>Includes {{ money(l.contingency) }} · 5%</small>{% endif %}</td></tr>{% endfor %}
 {% if result.protection %}<tr><td colspan="3">Winter protection · 25% of priced winter supply and labour</td><td>{{ money(result.protection) }}</td></tr>{% endif %}</table></div>
-<p>Extended costs include {{ money(result.contingency) }} for material contingency and inflation (5%). Unit prices are unchanged. Includes strip reinforcement installation and standard concrete delivery. Check pad reinforcement separately. Excludes ICF wall supply. Do not charge forming lumber again for planking.</p>
+<p>Extended costs include {{ money(result.contingency) }} for material contingency and inflation (5%). Unit prices are unchanged. Includes strip reinforcement installation and standard concrete delivery. Check pad cover and cuts. Crosspieces over 14 ft including kerf require a revised layout. Excludes ICF wall supply. Do not charge forming lumber again for planking.</p>
 <button class="btn secondary" name="action" value="prices">Save prices</button>
 {% if not existing and not stale and not missing %}
 <label class="checkbox"><input type="checkbox" name="verify">I checked pour dates, winter protection, dressed sizes, engineering, the foundation drawing, lengths, pad overlaps, additional stakes, prices and existing estimate for duplicate scope.</label>

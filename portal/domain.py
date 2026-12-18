@@ -137,7 +137,7 @@ def finance_view(db, project, space=None):
         if row["kind"] == "invoice" and row["status"] == "Reconciled":
             result["invoiced"] += data["posted_total"]
             result["payments"] += data.get("payments", 0)
-            result["due"] += max(0, data["posted_total"] - data.get("payments", 0) - data.get("qb_credit", 0))
+            result["due"] += max(0, data["posted_total"] - data.get("payments", 0) - data.get("qb_credit", 0) - data.get("tm_credit",0))
     result["adjusted"] = ofc + result["selections"] + result["requests"]
     result["complete"] = result["adjusted"] - result["payments"]
     return baseline, result
@@ -166,7 +166,7 @@ def draft_invoice(db, project, author, kind, reference):
     if any(row["data"]["kind"] == kind and row["data"]["period"] == reference for row in existing):
         raise ValueError("An invoice draft already exists for that milestone or billing month.")
     used = {item for row in existing for item in row["data"].get("adjustments", [])}
-    changes = [r for r in entries(db, project["id"], "change") if r["status"] == "Accepted" and r["id"] not in used]
+    changes = [r for r in entries(db, project["id"], "change") if r["status"] == "Accepted" and r["id"] not in used and not r["data"].get("settled_credit")]
     lines = []
     if kind == "Draw":
         index = int(reference)
@@ -194,10 +194,19 @@ def draft_invoice(db, project, author, kind, reference):
         label = f"Monthly extras · {reference}"
     else:
         raise ValueError("Select an invoice type.")
+    grouped={}
     for row in included:
         net = row["data"]["estimate_amount"]
         total = row["data"]["total"]
-        lines.append({"title": row["title"], "amount": net, "tax": total - net, "total": total})
+        if kind=="Monthly" and row["data"].get("tm"):
+            key=(row["data"]["category"],row["data"]["accepted_at"][:7])
+            group=grouped.setdefault(key,dict(title=" · ".join(key),amount=0,tax=0,total=0,parts=[]))
+            group["amount"]+=net
+            group["tax"]+=total-net
+            group["total"]+=total
+            group["parts"].append(row["title"]+" "+money(net))
+        else:lines.append({"title": row["title"], "amount": net, "tax": total - net, "total": total})
+    lines.extend(grouped.values())
     return insert(db, project["id"], "invoice", label, author, data={
         "kind": kind, "period": reference, "lines": lines, "total": sum(line["total"] for line in lines),
         "adjustments": [r["id"] for r in included],

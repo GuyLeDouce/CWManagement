@@ -60,7 +60,7 @@ def materials(db,data):
     for size in SPF:
         for ft in (8,10,12,14,16):
             add_item(items,f'{size}-{ft}','Form lumber',f'{size} SPF · {ft} ft','EA')
-    for key,name,unit in [('cross','1×3 SPF strapping · 14 ft','EA'),
+    for key,name,unit in [('wire','Rebar tie wire','ROLL'),('cross','1×3 SPF strapping · 14 ft','EA'),
         ('stakes','2×2 × 24 in pointed stakes · 15 pack','PACK'),
         ('fabric','62 in Fastfoot · 100 ft','ROLL'),
         ('bar10','15 mm fibreglass rebar · 10 ft','EA'),

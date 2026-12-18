@@ -23,6 +23,156 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_post_draw_credit(self):
+        from portal.domain import insert,entry
+        from portal.allowances import final_credit
+        c,path,pid,u=self.build_trial('refund')
+        with database(write=True) as db:
+            last=insert(db,pid,'invoice','Move-in','owner',status='Reconciled',data=dict(
+                kind='Draw',period='7',posted_total=1000000,payments=990000,qb_credit=0,adjustments=[]))
+            change=insert(db,pid,'change','Excavation credit','owner',status='Accepted',
+                data=dict(source='Selections',total=-15250,tm=True))
+            for _ in range(2):final_credit(db,pid,change,15250)
+            self.assertEqual(entry(db,last)['data']['tm_credit'],10000)
+            self.assertEqual(entry(db,change)['data']['refund_due'],5250)
+            self.assertEqual(finance_view(db,pid)[1]['due'],0)
+
+    def test_notice_and_calendar(self):
+        from portal.build_rules import shift,variance,defaults
+        from datetime import date
+        from portal.domain import entry
+        cal=dict(days=list('01234'),closed=['2027-03-08'])
+        self.assertEqual(str(shift(date(2027,3,5),1,cal)),'2027-03-09')
+        self.assertEqual(variance('2027-03-09','2027-03-05',cal),-1)
+        c,path,pid,u=self.build_trial('notice')
+        url=path+'/coordination'
+        self.build_post(c,url,'settings',override='on',days=list('01234'),closed='2027-03-08')
+        task=self.add(c,pid,'schedule','Drainage',partner=u['trade'],start='2027-03-05',workdays='2',audience='assigned')
+        self.act(c,pid,task,'publish')
+        with database() as db:self.assertEqual(entry(db,task)['data']['finish'],'2027-03-09')
+        self.build_post(c,url,'send',400,index='0',recipient=u['client'])
+        self.build_post(c,url,'send',index='0',recipient=u['trade'])
+        self.assertIn('publish · 2027-03-05',self.login('noticetrade@example.test').get('/operations').text)
+        self.assertNotIn('Drainage',self.login('noticeclient@example.test').get(path+'/planning').text)
+        self.build_post(c,url,'send',400,index='0',recipient=u['trade'])
+
+    def test_weather_reading(self):
+        from portal.weather import latest_observation
+        import json
+        station=dict(geometry=dict(coordinates=[-78,45]),properties=dict(
+            air_temp=-5,stn_nam='Test',wind_speed=12,pcpn_amt=3))
+        with patch('portal.weather.urlopen',return_value=io.BytesIO(json.dumps(dict(features=[station])).encode())):
+            reading=latest_observation(45,-78)
+            self.assertIn('12',reading['wind'])
+            self.assertIn('3',reading['rain'])
+            self.assertIn('Test',reading['summary'])
+        with patch('portal.weather.urlopen',side_effect=OSError):
+            self.assertIsNone(latest_observation(45,-78))
+
+    def build_trial(self,tag):
+        c=self.login('owner@example.test','owner-test-password')
+        path=self.post(c,'/projects',dict(name='Trial '+tag,closeout='1000')).location
+        pid=path.split('/')[-1]
+        users={}
+        with database(write=True) as db:
+            for role in ('client','trade'):
+                u=uid()
+                users[role]=u
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                    (u,tag+role+'@example.test',role,role,generate_password_hash('member-test-password')))
+                db.run("INSERT INTO members VALUES(?,?)",(pid,u))
+        return c,path,pid,users
+
+    def build_post(self,c,url,action,expected=302,**fields):
+        import re
+        page=c.get(url)
+        self.assertEqual(page.status_code,200)
+        fields['version']=re.search('name="version" value="(.*?)"',page.text)[1]
+        return self.post(c,url,dict(fields,action=action),expected)
+
+    def test_allowance_cycle(self):
+        from portal.domain import insert,draft_invoice,entry
+        from portal.source_data import source
+        from portal.allowances import allocation
+        c,path,pid,users=self.build_trial('tm')
+        url=path+'/allowances'
+        self.assertEqual(c.get('/company/build-settings').status_code,200)
+        self.assertIn('Clearing',c.get(url).text)
+        self.build_post(c,url,'build',partner=users['trade'],mode0='Include',cost0='1000',mode1='Include',cost1='2000',prior1='0',mode3='N/A')
+        with database(write=True) as db:
+            state=source(db,'tm.'+pid)
+            a,b=state['active']
+            groups=[x['group'] for x in state['active'].values()]
+            self.assertEqual(entry(db,state['active'][b]['task'])['data']['predecessors'],[state['active'][a]['task']])
+            self.assertNotIn('Blasting',next(x for x in entries(db,pid,'spec') if x['title']=='Excavation exclusions')['body'])
+            scopes=[x['id'] for x in entries(db,pid,'spec')]
+        groups.append(self.add(c,pid,'estimate','Other work',category='Other',lines='Other',lines_quantity='1',lines_price='97000',pricing='Markup',rate='0'))
+        proposal=self.add(c,pid,'proposal','OFC',type='Opinion of Forecasted Costs',signatures='1',tax='13',estimate_ids=groups,spec_ids=scopes)
+        self.act(c,pid,proposal,'issue')
+        client=self.login('tmclient@example.test')
+        self.act(client,pid,proposal,'sign',confirm_signature='yes')
+        with database() as db:self.assertEqual(entry(db,proposal)['status'],'Acknowledged')
+        self.assertEqual(client.get(url).status_code,403)
+        for k in (a,b):self.build_post(c,url,'start',item=k)
+        fields=dict(vendor=users['trade'],amount='3390',tax='13',basis='gross',reference='A',method='percent')
+        self.build_post(c,url,'bill',400,**fields,**{'alloc'+a:'40','alloc'+b:'55'})
+        self.build_post(c,url,'bill',**fields,**{'alloc'+a:'40','alloc'+b:'60'})
+        self.assertEqual(allocation(300000,1300,False,{'a':300000},False)[0],300000)
+        for k in (a,b):
+            self.build_post(c,url,'finish',item=k)
+            self.build_post(c,url,'review',item=k)
+            self.build_post(c,url,'publish',400,item=k,verify='on')
+            self.build_post(c,url,'document',item=k,document=(io.BytesIO(b'%PDF-test'),'cost.pdf'))
+            with database() as db:doc=source(db,'tm.'+pid)['active'][k]['docs'][0]
+            self.assertEqual(client.get(path+'/r/'+doc+'/download').status_code,404)
+            before=client.get(path+'/r/'+k).text
+            self.assertNotIn('Internal Review',before)
+            self.assertNotIn('Actual cost $',before)
+            self.build_post(c,url,'publish',item=k,verify='on',share=doc if k==a else [])
+            self.assertEqual(client.get(path+'/r/'+doc+'/download').status_code,200 if k==a else 404)
+        self.assertIn('Actual cost',client.get(path+'/r/'+a).text)
+        with database(write=True) as db:
+            p=db.one('SELECT * FROM projects WHERE id=?',(pid,))
+            monthly=entry(db,draft_invoice(db,p,'owner','Monthly',now()[:7]))
+            self.assertEqual(monthly['data']['total'],22600)
+            self.assertEqual(len(monthly['data']['lines'][0]['parts']),1)
+            draw=entry(db,draft_invoice(db,p,'owner','Draw','0'))
+            self.assertEqual(draw['data']['lines'][-1]['total'],-22600)
+            self.assertEqual(finance_view(db,pid)[1]['selections'],0)
+
+    def test_coordinate_dates(self):
+        from portal.domain import entry
+        from portal.build_rules import settings
+        import re
+        c,path,pid,users=self.build_trial('coord')
+        a=self.add(c,pid,'schedule','Excavate',start='2027-03-01',workdays='2',audience='shared',partner=users['trade'])
+        b=self.add(c,pid,'schedule','Footings',start='2027-03-03',workdays='2',audience='shared',predecessors=a)
+        for k in (a,b):self.act(c,pid,k,'publish')
+        url=path+'/coordination'
+        t=self.login('coordtrade@example.test')
+        client=self.login('coordclient@example.test')
+        self.assertEqual(client.get(url).status_code,403)
+        self.assertNotIn('At publication',client.get(path+'/planning?mode=baseline').text)
+        self.build_post(t,url,'respond',task=a,reply='Propose dates',proposed='2027-03-03')
+        with database() as db:response=settings(db,pid)['responses'][0]['id']
+        self.build_post(t,url,'confirm',403,response=response)
+        def confirm(fields):
+            preview=self.build_post(c,url,'preview',200,**fields)
+            fields['hash']=re.search('name="hash" value="(.*?)"',preview.text)[1]
+            self.build_post(c,url,'confirm',**fields)
+        confirm(dict(response=response))
+        with database() as db:
+            self.assertEqual(entry(db,b)['data']['start'],'2027-03-05')
+            self.assertEqual(entry(db,a)['data']['baseline'][0],'2027-03-01')
+        self.build_post(c,url,'weather',affected=a,day='2027-03-03',hours='6',staff='12',trades='6',weather='Rain')
+        with database() as db:log=settings(db,pid)['delays'][0]
+        confirm(dict(delay=log,lost_days='1'))
+        with database() as db:
+            self.assertEqual(entry(db,b)['data']['start'],'2027-03-08')
+            self.assertEqual(entry(db,a)['data']['weather_days'],1)
+            self.assertEqual(entry(db,a)['data']['baseline'][0],'2027-03-01')
+        self.assertIn('Weather days',c.get(path+'/planning?mode=baseline').text)
+
     def test_material_budget(self):
         import re
         from flask import g
@@ -185,11 +335,11 @@ class PortalWorkflow(unittest.TestCase):
     def test_workflow_register_footings(self):
         import re
         from portal.workflow import RULES,STAGES
-        self.assertEqual(len(RULES),196)
+        self.assertEqual(len(RULES),250)
         self.assertEqual(len(STAGES),22)
         self.assertEqual([RULES[i-1]['answer'] for i in (11,21,49,107,108,162)],['A','Custom','A','A','A','D'])
         c=self.login("owner@example.test","owner-test-password")
-        self.assertIn("196 of 196",c.get("/standards/workflows").text)
+        self.assertIn("250 of 250",c.get("/standards/workflows").text)
         self.assertIn("crosspiece",c.get("/standards/workflows?q=162").text.lower())
         self.assertIn("24″ × 24″",c.get("/standards/workflows?q=196").text)
         self.assertEqual(RULES[186]["answer"],"H")
@@ -229,7 +379,7 @@ class PortalWorkflow(unittest.TestCase):
         form=MultiDict(dict(key='1',ref1='d/p',mode1='Pad',depth1='12',pads1='2'))
         result=estimate(read(form,traces),traces)
         self.assertEqual(result['concrete'],.68)
-        self.assertEqual(result['boards'],0)
+        self.assertEqual(result['boards'],2)
         self.assertEqual(result['fabric'],0)
         form=MultiDict(dict(key='1',length1='200',width1='20'))
         result=estimate(read(form,{}),{})

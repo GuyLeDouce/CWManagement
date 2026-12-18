@@ -119,7 +119,7 @@ FIELDS = {
                field("spec_id", "Related spec or selection", "spec"),
                field("lines","Itemized adjustments (override the single amount)", "lines"), field("estimate_amount", "Price adjustment before tax (negative for a credit)", "money"),
                field("tax", "Tax percentage", "percent"), field("internal_delta","Internal cost change before tax (management only)","money"), field("schedule_impact", "Schedule impact")],
-    "schedule": [START, field("workdays","Workdays (optional, calculates finish Monday–Friday)","integer"), field("progress","Progress % (0–99)","integer"), field("finish", "Finish date", "date"), field("predecessors", "Predecessors", "schedule_multi"),
+    "schedule": [START, field("workdays","Workdays (uses the assigned calendar)","integer"), field("progress","Progress % (0–99)","integer"), field("finish", "Finish date", "date"), field("predecessors", "Predecessors", "schedule_multi"),
                  field("milestone", "Milestone draw", "milestone")],
     "todo": [DUE], "log": [field("weather", "Weather observed"), field("flag", "Site flag"),field("crew","Team on site"),field("trades","Trades on site"),
         field("deliveries","Deliveries and equipment"),field("inspection","Inspections"),field("delays","Delays"),field("next","Work planned")],

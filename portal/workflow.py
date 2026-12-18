@@ -9,7 +9,7 @@ from .domain import integer_money
 GROUPS={1:'Lead and design',21:'Build estimating',32:'Bids and specifications',40:'Rooms and selections',
         50:'Purchasing and inventory',57:'Finance and scheduling',64:'Field and client operations',
         81:'Access and handover',90:'Administration and accounting',100:'Portal operations',
-        125:'Drawing geometry',134:'Foundation and formwork'}
+        125:'Drawing geometry',134:'Foundation and formwork',208:'Excavation and allowances',233:'Schedule and visibility',249:'Weather delays'}
 RULES=[]
 for i,line in enumerate(Path(__file__).with_name('workflow.txt').read_text().splitlines(),1):
     answer,title,body=line.split('|')
@@ -73,7 +73,7 @@ def read(form,shapes):
         if when: when=date.fromisoformat(when).isoformat()
         pour=count(get('pour','1'),100)
         if not pour or get('pump','yes') not in ('yes','no'):raise ValueError
-        runs.append(dict(pour=str(pour),when=when,pump=get('pump','yes')=='yes',
+        runs.append(dict(pad_dowels=count(get('pad_dowels','0')),dowel_length=num(get('dowel_length','3'),20,.1),pour=str(pour),when=when,pump=get('pump','yes')=='yes',
             courses=get('courses') if kind=='Pad' else '',ref=ref,name=get('name')[:90],mode=kind,rail=rail,length=length,
             width=num(get('width','20'),600,.1),depth=num(get('depth','8'),120,.1),
             core=num(get('core','6'),36,.1),height=num(get('height','112'),360,.1),
@@ -105,6 +105,7 @@ def estimate(plan,shapes):
     details=[]
     pours={}
     steel=[]
+    grid_count=0
     padcuts=defaultdict(list)
     scraps=defaultdict(list)
     dowels=bends=0
@@ -139,6 +140,21 @@ def estimate(plan,shapes):
                 if spare>0:scraps[r['rail']].extend([spare]*2)
                 laps=max(0,round_up((x-20)/18))
                 steel.extend(([20]*laps+[x-18*laps])*2)
+        if pad:
+            # Preliminary bounding rectangle. Irregular outlines need takeoff review.
+            long=max(spans)
+            short=shape['area']/long if shape else min(spans)
+            cut=round(long*12+3,5)
+            if cut+cfg['kerf']>168 or short<=0:raise ValueError
+            cuts[cut]+=2*copies
+            for size,across in ((short,long),(long,short)):
+                n=(round_up(across)+1)*copies
+                laps=max(0,round_up((size-20)/18))
+                if len(steel)+n*(laps+1)>100000:raise ValueError
+                steel.extend(([20]*laps+[size-18*laps])*n)
+                grid_count+=n
+            steel.extend([r.get('dowel_length',3)]*(r.get('pad_dowels',0)*copies))
+            if len(steel)>100000:raise ValueError
         if not pad:
             bends+=corners
             dowels+=sum(round_up(x/4) for x in spans)+2*corners
@@ -165,7 +181,7 @@ def estimate(plan,shapes):
             cuts[w+3]+=intervals
         details.append(dict(pour=key,sizes=' + '.join(sizes),dressed=dressed,depth=r['depth'],name=r['name'] or (shape['label'] if shape else r['mode']),length=length,
             volume=round(vol,3),joints=sum(joints)*edges*copies,rail=round(board*edges*copies*len(sizes),3),
-            stakes=qty*copies,cross=0 if pad else intervals,cut=0 if pad else w+3,
+            stakes=qty*copies,cross=2*copies if pad else intervals,cut=cut if pad else w+3,
             wall=round(length*r['height']/12,2) if not pad else 0))
     # Best-fit decreasing across all widths. Remaining lengths in inches.
     if sum(cuts.values())>25000:raise ValueError
@@ -195,5 +211,5 @@ def estimate(plan,shapes):
     add('fabric','62 in Fastfoot · 100 ft',round_up(required/100),'ROLL',cfg['fabric'])
     add('cross','1×3 strapping · 14 ft',round_up(len(offcuts)*1.15),'EA',5.60)
     fc.add_costs(lines,pours,steel,dowels,bends)
-    return dict(pours=pours,dowels=dowels,bends=bends*2,details=details,lines=lines,stakes=round_up(stakes*1.15),boards=len(offcuts),
+    return dict(grid_count=grid_count,pours=pours,dowels=dowels,bends=bends*2+2*bool(bends),details=details,lines=lines,stakes=round_up(stakes*1.15),boards=len(offcuts),
                 fabric=round(required,2),laps=laps,concrete=round(concrete,3))

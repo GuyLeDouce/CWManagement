@@ -50,9 +50,13 @@ def add_costs(lines, pours, steel, dowels, corners):
             lines.append(dict(key=key,name=name,quantity=str(round(qty,4)),unit=unit,
                               default=rate,kind=kind,winter=winter))
     bars = pack(steel+[3]*dowels,(10,20))
+    reserve=ceil(sum(size*n for size,n in bars.items())/100)
+    if reserve//2: bars[20]+=reserve//2
+    if reserve%2: bars[10]+=1
+    add('wire','Rebar tie wire · suspension and ties',1,'ROLL')
     for size,n in sorted(bars.items()):
         add('bar'+str(size),f'15 mm fibreglass · {size} ft',n,'EA')
-    add('bends','15 mm preformed corner · 24″ × 24″',2*corners,'EA')
+    add('bends','15 mm preformed corner · 24″ × 24″',2*corners+2*bool(corners),'EA')
     for number,p in sorted(pours.items()):
         suffix = f' · pour {number}'
         winter = bool(p['date'] and date.fromisoformat(p['date']).month in (12,1,2,3))

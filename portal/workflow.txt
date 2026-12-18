@@ -194,3 +194,57 @@ Custom|Continuous footing reinforcement|Preliminary estimate only. Two horizonta
 A + C|Fibreglass rebar stock|10 ft and 20 ft lengths. Optimize cuts together and use suitable offcuts for 3 ft dowels.
 C|Horizontal rebar laps|24 inches per inline joint for preliminary estimating, subject to engineered verification.
 B|Preformed corner bars|Two 24″ × 24″ preformed 15 mm fibreglass bars per footing corner. Price as individual units.
+C|Straight reinforcement|Add 10% after optimizing cuts and offcuts. Round up to purchasable stock. Financial contingency is separate.
+D|Spare corners|Two extra preformed bars per project.
+C|Strip suspension|Suspend horizontal rows from crosspieces with tie wire.
+C|Tie wire|One roll per project, separate from consumables.
+A|Pad steel|Preliminary 15 mm fibreglass grid at 12 inches each way, subject to engineering.
+A|Pad mat|One bottom mat.
+C|Pad suspension|Suspend bottom mat with tie wire from temporary crosspieces.
+A|Pad crosspieces|Two temporary 1×3 pieces per pad.
+C|Pad cuts|Longest dimension plus 3 inches. Pool with strip strapping cuts and 15% waste.
+D|Pad dowels|None by default. Permit engineered overrides.
+A|Pad pour|Combine with continuous footings. Share pump, extra yard and minimum billing.
+A|Excavation contractor|Subcontract all excavation through final grading and preparation.
+E|Excavation estimate|Preliminary allowances. Final costs replace estimates under 213.
+F|Excavation entry|Estimator enters each allowance manually.
+C|Earthwork scope|Clearing, driveway/access, foundation excavation, blasting, rock removal, imported fill, backfill, drainage and grading.
+C|Optional work|Estimator decides on every category individually.
+Custom|Excavation T&M|Uncontrollable selections. Use actual time and material invoices after completion, superseding fixed quotes.
+C+D|Adjustment|Internal review and publication without client approval. Bill overruns monthly.
+D|Fixed markup|Keep original dollar markup unchanged for both overruns and underruns.
+D|Uncontrollable Allowance|Separate reusable selection type managed internally, no client decision or reminders.
+D|Documentation|Require internal records before publication. Choose client visibility per document.
+A|Final costs|Accumulate interim costs. Reconcile only when work is complete.
+Custom|Completion permissions|PM, Finance and Operations independently configurable in Company Settings.
+A|Publication permissions|Same as completion. No second approver required.
+D|Client view|Original allowance and work status until reconciliation. Then disclose actual costs.
+B|Allowance status|Pending, In Progress, Awaiting Final Costs, Internal Review, Reconciled, Invoiced. Hide internal review.
+A|Overrun alerts|No interim alerts or adjustments.
+B|Monthly grouping|Reconcile categories independently. Group same-month excavation overruns with category breakdown.
+B|Credits|Carry underruns to next milestone draw without monthly netting.
+C|Final credits|After final draw apply outstanding balances first and refund remainder.
+A|Excavation partner|One subcontractor per project for all excavation categories.
+D|Invoice allocation|Amounts or percentages balanced to invoice.
+C|Tax entry|Allow HST-inclusive or exclusive entry. Allocate pre-tax.
+B+C|Category descriptions|Editable project copies of standard descriptions.
+D|Exclusions|Separate inclusions and exclusions per category plus general exclusions.
+D|Omitted scope|Exclude unselected categories unless not applicable.
+D|Task placement|Distribute selected work into appropriate construction stages.
+C|Task duration|Master defaults editable per project.
+C|Dependencies|Apply master links and allow project edits.
+E|Notifications|Company defaults and individual partner overrides.
+C|Default events|Publication, date changes and seven-day reminders.
+B+D|Confirmation|Optional by default. Configure per partner.
+D|Partner response|Confirm, decline, propose dates or comment.
+C+D|Schedule approval|PM and Operations by default. Configure by role.
+D|Impact preview|Review downstream work and adjust individual tasks before confirming changes.
+E|Recipients|Configurable recipients with preview before sending.
+Custom|First publication|Preserve baseline. Adjusted schedule is live.
+D|Variance|Toggle views, grey baseline overlay, dates, working-day variance and completion summary.
+A+D|Client schedule|Adjusted only by default. Configure per project.
+B+D|Visible tasks|Stages and major milestones by default. Template visibility with per-task overrides.
+Custom|Client notices|Off by default. Optional major milestone or completion changes per project.
+B+D|Calendar|Weekdays excluding statutory holidays and shutdowns. Company, project and partner overrides.
+D|Job Log delays|Task-specific or project-wide weather delays with downstream review and separate variance.
+D|Weather record|Editable automatic weather, date, location, tasks, lost hours, employee and subcontractor downtime, optional photos and notes.
