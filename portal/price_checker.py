@@ -88,6 +88,15 @@ def rate_options(db):
     return result
 
 
+def estimate_options(db):
+    options=rate_options(db)
+    for key,item in materials(db,state(db)).items():
+        options['mi:'+key]=dict(name=item['name'],description=item['name'],vendor='',
+            number=item['code'],code=item['code'],price=None,unit=item['unit'],catalog_id='mi:'+key,
+            context='Material Items · '+item['group'],cost_type='Material',tags='')
+    return options
+
+
 def body(q):
     lines=[q['intro'],'']
     group=None

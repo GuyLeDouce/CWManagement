@@ -22,7 +22,7 @@ from .domain import (create_draw_schedule, draft_invoice, entries, entry, financ
                      integer_money, milestone_amounts, money, now, prorate, uid, update, visible)
 from .domain import SCOPED, account as record_account
 from .layouts import apply_layout, layouts, FAMILIES
-from .estimating import FEES, calculate, price_line, quantity
+from .estimating import FEES, calculate, price_line, quantity, material_allowance
 from .pdf_export import proposal_pdf
 from .weather import latest_observation
 from .time_cost import cost_hours
@@ -237,8 +237,12 @@ def read_fields(db, kind, project, old=None):
         vendor_options=None
         for line in payload.get("lines",[]):
             idx = line.get("catalog_id","")
+            if idx.startswith('mi:') and kind=='estimate':
+                if vendor_options is None:vendor_options=price_checker.estimate_options(db)
+                if idx not in vendor_options:raise ValueError('Reload the material list.')
+                line['tags']='Material Items'
             if idx.startswith('pc:') and g.user['role'] in MANAGEMENT:
-                if vendor_options is None:vendor_options=price_checker.rate_options(db)
+                if vendor_options is None:vendor_options=price_checker.estimate_options(db)
                 option=vendor_options.get(idx)
                 if option and option['name']==line['name'] and option['unit']==line['unit']:
                     line.update(vendor=option['vendor'],tags='Price Checker')
@@ -709,7 +713,8 @@ def form_record(pid, kind=None, identifier=None):
         defaults = project_defaults(db, pid)
         options["categories"] = defaults["categories"]
         if role in MANAGEMENT and kind in {"spec","estimate","change"}:
-            options["catalog"] = list(price_checker.rate_options(db).values()) + picker(source(db,"catalog"))
+            choices=price_checker.estimate_options(db) if kind=='estimate' else price_checker.rate_options(db)
+            options["catalog"] = list(choices.values()) + picker(source(db,"catalog"))
         if kind == "estimate":
             default.update(pricing=defaults["pricing"], rate=defaults["rate"])
         templates = [template for template in entries(db, kind="template")
@@ -1683,6 +1688,7 @@ def worksheet(pid):
                         line["note"]=note[:500]
                     except ValueError as e:
                         raise ValueError(f'{row["title"]} · {line["name"]} — {e}')
+                    material_allowance(line)
                     result.append([line["quantity"],money(line["total"]) if line["price"] is not None else "Unpriced"])
                 calculate(data)
             after=sum(r["data"]["sell"] for r in rows)
@@ -2763,7 +2769,8 @@ def footing_takeoff(pid):
         plan=saved.get('plan')
         existing=next((r for r in entries(db,pid,'estimate') if r['data'].get('footing_package')),None)
         vendor_rates=price_checker.state(db)['rates']
-        version=records.version([saved,shapes,existing,vendor_rates])
+        material_items=price_checker.materials(db,{'custom':{}})
+        version=records.version([saved,shapes,existing,vendor_rates,500])
         action=read_text('action') if writing else ''
         if writing and request.form.get('version')!=version:
             abort(409,'Drawing, pricing or estimate changed. Reload before saving.')
@@ -2789,6 +2796,7 @@ def footing_takeoff(pid):
             if result:
                 stamp=records.version([plan,result,[shapes.get(x['ref']) for x in plan['runs']]])
                 winter_base=0
+                result['contingency']=0
                 for line in result['lines']:
                     k=line['key']
                     item_key='supply' if k.startswith('supply') else k
@@ -2806,11 +2814,14 @@ def footing_takeoff(pid):
                         continue
                     rate=integer_money(val)
                     cost=int((Decimal(line['quantity'])*rate).quantize(Decimal('1'),rounding='ROUND_HALF_UP'))
-                    line['amount']=cost
-                    total+=cost
                     if line.get('winter'):winter_base+=cost
                     lines.append(dict(name=line['name'],quantity=line['quantity'],price=rate,total=cost,
-                        unit=line['unit'],code='',catalog_id='',cost_type=line.get('kind','Material'),note='Footing takeoff',formula=''))
+                        unit=line['unit'],code='',catalog_id='mi:'+item_key if item_key in material_items else '',
+                        cost_type=line.get('kind','Material'),note='Footing takeoff',formula=''))
+                    line['contingency']=material_allowance(lines[-1])
+                    result['contingency']+=line['contingency']
+                    line['amount']=lines[-1]['total']
+                    total+=line['amount']
                 if winter_base:
                     protection=(winter_base+2)//4
                     result['protection']=protection

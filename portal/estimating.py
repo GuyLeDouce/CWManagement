@@ -59,7 +59,19 @@ def quantity(formula, values):
     except (SyntaxError,DecimalException,RecursionError,OverflowError):
         raise ValueError("Invalid arithmetic. Check the formula and divisors.")
 
+def material_allowance(line):
+    """Always rebuild from the raw rate. The original budget snapshots this total."""
+    if not str(line.get("catalog_id") or "").startswith(("pc:", "mi:")):
+        return 0
+    raw = int((Decimal(line.get("quantity") or 0) * (line.get("price") or 0))
+              .quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    extra = prorate(raw, 500)
+    line.update(contingency=extra, total=raw+extra)
+    return extra
+
+
 def calculate(data):
+    data["material_contingency"] = sum(material_allowance(line) for line in data["lines"])
     base=sum(line["total"] for line in data["lines"])
     rate=data.get("rate",0)
     if data.get("pricing")=="Margin":

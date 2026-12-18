@@ -23,6 +23,31 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_material_budget(self):
+        import re
+        from flask import g
+        from portal.app import issue_proposal
+        c=self.login("owner@example.test","owner-test-password")
+        path=self.post(c,"/projects",dict(name='Material budget',closeout='1000')).location
+        pid=path.split('/')[-1]
+        rid=self.add(c,pid,'estimate','Materials',category='Foundation',lines='25 MPa concrete incl. standard delivery',
+            lines_catalog_id='mi:supply',lines_unit='m³',lines_quantity='100',lines_price='200',pricing='Markup',rate='10')
+        url=path+'/worksheet'
+        for _ in range(2):
+            page=c.get(url)
+            stamp=re.search(rb'name="version" value="([a-f0-9]+)"',page.data)[1].decode()
+            payload={'version':stamp,'save':'yes','tax':'13','q'+rid:'100','p'+rid:'200','n'+rid:''}
+            response=self.post(c,url,payload,200).json
+            self.assertEqual(response['lines'][0][1],'$21,000.00')
+            self.assertEqual(response['summary']['sell'],'$23,100.00')
+        with app.test_request_context(),database() as db:
+            g.user={'name':'Operations'}
+            g.space='build'
+            project=db.one('SELECT * FROM projects WHERE id=?',(pid,))
+            proposal=dict(body='',data=dict(type='Opinion of Forecasted Costs',estimate_ids=[rid],tax=1300))
+            issue_proposal(db,project,proposal,preview=True)
+            self.assertEqual(proposal['data']['snapshot']['budget_groups'][0]['cost'],2100000)
+
     def test_price_checker(self):
         import re
         from portal.price_checker import state,rate_options
@@ -69,7 +94,8 @@ class PortalWorkflow(unittest.TestCase):
             category='Foundation',pricing='Markup',rate='0'))
         with database(write=True) as db:
             line=entries(db,path.split('/')[-1],'estimate')[0]['data']['lines'][0]
-            self.assertEqual((line['vendor'],line['total']),('ABC',2376))
+            self.assertEqual((line['vendor'],line['total']),('ABC',2495))
+            self.assertEqual(line['contingency'],119)
             self.assertEqual(rate_options(db)['pc:'+key]['price'],1188)
             db.run("DELETE FROM settings WHERE key='price_checker'")
 
@@ -94,6 +120,9 @@ class PortalWorkflow(unittest.TestCase):
             self.assertEqual(amounts['Winter protection · 25% of winter supply and labour'],42250)
             self.assertEqual(sum(l['total'] for l in data['lines'] if l['cost_type']=='Labour'),49000)
             self.assertEqual(data['cost'],sum(amounts.values()))
+            self.assertEqual(amounts['25 MPa concrete incl. delivery · pour 1'],126000)
+            self.assertEqual(amounts['Overhead pump · pour 1'],175000)
+            self.assertGreater(data['material_contingency'],6000)
 
     def test_lead_questions(self):
         c=self.login('owner@example.test','owner-test-password')
