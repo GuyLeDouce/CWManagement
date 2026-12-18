@@ -38,6 +38,8 @@ app.config.update(MAX_CONTENT_LENGTH=26 * 1024 * 1024, MAX_FORM_PARTS=30000, MAX
                   SESSION_COOKIE_SECURE=PRODUCTION, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=43200)
 app.register_blueprint(bp)
+from . import price_checker
+app.register_blueprint(price_checker.bp)
 initialize()
 seed_owner()
 check_configured_smtp(app.logger)
@@ -232,8 +234,15 @@ def read_fields(db, kind, project, old=None):
         raise ValueError("Use Build to schedule draws.")
     if kind in {"spec","estimate","change"}:
         catalog = source(db,"catalog")
+        vendor_options=None
         for line in payload.get("lines",[]):
             idx = line.get("catalog_id","")
+            if idx.startswith('pc:') and g.user['role'] in MANAGEMENT:
+                if vendor_options is None:vendor_options=price_checker.rate_options(db)
+                option=vendor_options.get(idx)
+                if option and option['name']==line['name'] and option['unit']==line['unit']:
+                    line.update(vendor=option['vendor'],tags='Price Checker')
+                else:line['catalog_id']=''
             if idx.isdecimal() and len(idx)<8 and int(idx)<len(catalog):
                 origin = catalog[int(idx)]
                 if origin[0] == line["name"]:
@@ -700,7 +709,7 @@ def form_record(pid, kind=None, identifier=None):
         defaults = project_defaults(db, pid)
         options["categories"] = defaults["categories"]
         if role in MANAGEMENT and kind in {"spec","estimate","change"}:
-            options["catalog"] = picker(source(db,"catalog"))
+            options["catalog"] = list(price_checker.rate_options(db).values()) + picker(source(db,"catalog"))
         if kind == "estimate":
             default.update(pricing=defaults["pricing"], rate=defaults["rate"])
         templates = [template for template in entries(db, kind="template")
@@ -2753,7 +2762,8 @@ def footing_takeoff(pid):
         saved=state.get('footings',{})
         plan=saved.get('plan')
         existing=next((r for r in entries(db,pid,'estimate') if r['data'].get('footing_package')),None)
-        version=records.version([saved,shapes,existing])
+        vendor_rates=price_checker.state(db)['rates']
+        version=records.version([saved,shapes,existing,vendor_rates])
         action=read_text('action') if writing else ''
         if writing and request.form.get('version')!=version:
             abort(409,'Drawing, pricing or estimate changed. Reload before saving.')
@@ -2781,6 +2791,8 @@ def footing_takeoff(pid):
                 winter_base=0
                 for line in result['lines']:
                     k=line['key']
+                    item_key='supply' if k.startswith('supply') else k
+                    line['choices']=[r for r in vendor_rates.values() if r['item']==item_key and r['unit']==line['unit']]
                     if action in ('prices','apply'):
                         val=read_text('price'+k)
                         try:

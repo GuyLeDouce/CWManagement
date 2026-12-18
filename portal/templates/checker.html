@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% macro token() %}{{ shield() }}<input type="hidden" name="version" value="{{ version }}">{% endmacro %}
+{% macro link(view,id='',vendor='') %}{{ url_for('checker.home',view=view,id=id or none,vendor=vendor or none) }}{% endmacro %}
+{% macro custom() %}
+<div class="two-col"><label>Item<input name="custom" maxlength="170" placeholder="e.g. Kitchen sink" {{ 'required' if page=='items' }}></label>
+<label>Category<input name="group" list="groups" placeholder="e.g. Plumbing" {{ 'required' if page=='items' }}></label>
+<label>Unit<input name="unit" value="EA" maxlength="30" required></label>
+<label class="checkbox"><input type="checkbox" name="tier">Create entry, mid and upper-level averages</label></div>
+<datalist id="groups">{% for group in items.values()|map(attribute='group')|unique %}<option value="{{ group }}">{% endfor %}</datalist>
+{% endmacro %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='checker.css') }}">
+<script defer src="{{ url_for('static',filename='checker.js') }}"></script>
+<div class="pc stack">
+<div class="page-head"><h1>Price Checker</h1><a class="btn" href="{{ link('edit') }}">+ New request</a></div>
+<nav class="spaces">{% for k,label in [('list','Requests'),('items','Material Items'),('rates','Vendor prices'),('history','Price history')] %}<a class="{{ 'current' if page==k }}" href="{{ link(k) }}">{{ label }}</a>{% endfor %}</nav>
+{% if page in ('edit','repeat','items') %}
+{% if page=='items' %}
+<details class="card"><summary>Add material item</summary><form class="stack" method="post">{{ token() }}{{ custom() }}<button class="btn" name="action" value="material">Save to Material Items</button></form></details>
+{% else %}
+<form class="stack" method="post" id="draft">{{ token() }}
+<section class="card stack"><h2>{{ 'Repeat request' if page=='repeat' else 'Request unit pricing' }}</h2>
+<label>Vendor<select name="vendor"><option value="">Choose a vendor</option>{% for addr,name in directory|dictsort(by='value') %}<option value="{{ addr }}" {{ 'selected' if q and q.email==addr }}>{{ name }} · {{ addr }}</option>{% endfor %}</select></label>
+<details><summary>Use a new vendor instead</summary><div class="two-col"><label>Company<input name="vendorname"></label><label>Quote email<input name="newemail" type="email"></label></div></details></section>
+{% endif %}
+<div class="pc-tools card"><input type="search" placeholder="Search Material Items" aria-label="Search materials" data-search>
+{% if page!='items' %}<button type="button" class="btn secondary small" data-all>Select visible</button><button type="button" class="btn secondary small" data-clear>Clear</button><strong data-count></strong>{% endif %}</div>
+<div class="pc-groups">
+{% for group,rows in items.items()|groupby('1.group') %}
+<details class="card pc-group" {{ 'open' if loop.first or q }}><summary>{{ group }} · {{ rows|length }}</summary>
+{% if page!='items' %}<button type="button" class="btn secondary small" data-group>Toggle category</button>{% endif %}
+{% for k,r in rows %}
+<div class="pc-row" data-match="{{ group }} {{ r.name }} {{ r.unit }}">
+{% if page!='items' %}<label class="checkbox"><input type="checkbox" name="item" value="{{ k }}" {{ 'checked' if q and k in q.lines }}>{{ r.name }}</label>{% else %}<span>{{ r.name }}</span>{% endif %}<span>{{ r.unit }}</span>
+{% if page=='items' and k in data.custom %}<details><summary>Edit</summary><form method="post" class="stack">{{ token() }}<input type="hidden" name="key" value="{{ k }}"><label>Name<input name="custom" value="{{ r.name }}" required></label><label>Category<input name="group" value="{{ r.group }}" required></label><label>Unit<input name="unit" value="{{ r.unit }}" required></label><button class="btn" name="action" value="material">Save</button></form></details>{% endif %}
+</div>{% endfor %}</details>{% endfor %}</div>
+{% if page!='items' %}
+<details class="card"><summary>Add another material to this request and list</summary>{{ custom() }}</details>
+<section class="card stack"><h2>Email</h2><label>Subject<input name="subject" maxlength="200" value="{{ q.subject if q else 'Cedar Winds | Material pricing request' }}" required></label>
+<label>Introduction<textarea rows="4" name="intro">{{ q.intro if q else intro }}</textarea></label>
+{% if q %}<details><summary>Edit requested descriptions</summary>{% for k,r in q.lines.items() %}<label>1 {{ r.unit }}<input name="label:{{ k }}" value="{{ r.name }}"></label>{% endfor %}</details>{% endif %}
+<label>Closing<textarea rows="4" name="outro">{{ q.outro if q else outro }}</textarea></label>
+<button class="btn" name="action" value="draft">Save draft &amp; preview</button></section></form>{% endif %}
+{% elif page=='preview' %}
+<section class="card stack"><div class="page-head"><h2>{{ q.subject }}</h2><strong>{{ q.status }}</strong></div>
+<div>To · {{ q.vendor }} &lt;{{ q.email }}&gt;<br>Reply to · {{ q.reply }}</div>
+<pre class="pc-letter">{{ body(q) }}</pre>
+{% if q.status=='Draft' %}<form method="post" class="pc-tools">{{ token() }}<a href="{{ link('edit',q.id) }}">Edit draft</a><button class="btn secondary" name="action" value="publish">Publish without sending</button>
+<button class="btn" name="action" value="send" {{ 'disabled' if not ready }}>Send email to {{ q.email }}</button></form>
+{% if not ready %}<p>Email is unavailable. Publish and copy the request for manual delivery.</p>{% endif %}
+{% elif q.status!='Sending' %}<div class="pc-tools"><button type="button" class="btn secondary" data-copy>Copy email</button><a class="btn" href="{{ link('quote',q.id) }}">Enter vendor quote</a><a href="{{ link('repeat',q.id) }}">Repeat request</a></div>{% endif %}</section>
+{% elif page=='quote' %}
+<form class="card stack" method="post">{{ token() }}<h2>{{ q.vendor }} · Record quote</h2>
+<label>Vendor quote number or reference<input name="ref"></label>
+<p>Convert pack prices to the requested unit first. Use CAD before HST. Blank rows leave current prices unchanged.</p>
+{% for k,r in q.lines.items() %}<label class="pc-row">{{ r.name }} · {{ r.unit }} {{ '· previously entered' if k in q.priced }}<input type="number" min=".01" step=".01" name="cost:{{ k }}" placeholder="$ per {{ r.unit }}"></label>{% endfor %}
+<button class="btn" name="action" value="review">Review prices</button></form>
+{% elif page=='review' %}
+<form method="post" class="card stack">{{ token() }}<h2>Review changes · {{ (changes.values()|first).vendor }}</h2>
+{% for k,v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+{% for k,r in changes.items() %}<div class="pc-row">{{ r.name }} · {{ r.unit }}<strong>{{ money(data.rates[k].price) if k in data.rates else 'New' }} → {{ money(r.price) }}</strong></div>{% endfor %}
+<p>Existing project estimates stay unchanged.</p><div class="pc-tools"><button type="button" data-back class="btn secondary">Back</button><button name="action" value="apply" class="btn">Apply {{ changes|length }} {{ "price" if changes|length==1 else "prices" }}</button></div></form>
+{% elif page in ('history','rates') %}
+{% if page=='rates' %}
+<form class="card stack" method="get"><input type="hidden" name="view" value="rates"><label>Vendor<select name="vendor" data-vendor><option value="">Compare all vendors</option>{% for addr,name in directory|dictsort(by='value') %}<option value="{{ addr }}" {{ 'selected' if email==addr }}>{{ name }} · {{ addr }}</option>{% endfor %}</select></label></form>
+{% endif %}
+<form method="post" class="card stack">{{ token() }}
+<div class="pc-tools"><input data-search type="search" placeholder="Find item or vendor" aria-label="Find item or vendor">{% if email and page=='rates' %}<button class="btn secondary" type="button" data-all>Select visible</button><button class="btn secondary" type="button" data-clear>Clear</button><strong data-count></strong>{% endif %}</div>
+<div class="table-scroll"><table><thead><tr><th>Material item</th><th>Vendor</th><th>Unit</th><th>Price</th><th>Updated</th><th>Source</th></tr></thead><tbody>
+{% for r in (data.history|reverse if page=='history' else data.rates.values()|sort(attribute='name')) if not email or r.email==email %}
+<tr data-match="{{ r.name }} {{ r.vendor }} {{ r.group }}"><td><label class="checkbox">{% if email and page=='rates' %}<input type="checkbox" name="rate" value="{{ r.key }}">{% endif %}{{ r.name }}</label></td><td>{{ r.vendor }}</td><td>{{ r.unit }}</td><td>{% if page=='history' and r.previous %}{{ money(r.previous) }} → {% endif %}{{ money(r.price) }}</td><td>{{ r.at[:10] }} · {{ r.by }}{% if page=='rates' and age(r.at)>=90 %}<br><strong>{{ age(r.at) }} days old</strong>{% endif %}</td><td>{{ r.ref }}</td></tr>
+{% else %}<tr><td colspan="6">Prices appear here once you review and apply a vendor quote.</td></tr>{% endfor %}</tbody></table></div>
+{% if email and page=='rates' %}<input name="email" type="hidden" value="{{ email }}"><div class="pc-tools"><label>Change selected prices by %<input type="number" name="percent" placeholder="e.g. 5 or -3.5" min="-99.99" max="999" step=".01" required></label><button class="btn" name="action" value="review">Preview adjustment</button></div>{% elif page=='rates' %}<p>Choose a vendor to adjust one or more prices by percentage.</p>{% endif %}</form>
+{% else %}
+<section class="card table-scroll"><table><thead><tr><th>Vendor</th><th>Items</th><th>Status</th><th>Request date</th><th>Actions</th></tr></thead><tbody>
+{% for r in data.requests.values()|sort(attribute='at',reverse=true) %}<tr><td><a href="{{ link('preview',r.id) }}"><strong>{{ r.vendor }}</strong></a><br>{{ r.subject }}</td><td>{{ r.lines|length }}</td><td>{{ r.status }}</td><td>{{ r.at[:10] }}{% if r.status!='Draft' and age(r.at)>=90 %}<br><strong>{{ age(r.at) }} days ago</strong>{% endif %}</td><td><a href="{{ link('preview',r.id) }}">{{ 'Preview' if r.status=='Draft' else 'View' }}</a> · <a href="{{ link('repeat',r.id) }}">Repeat</a>{% if r.status not in ('Draft','Sending') %} · <a href="{{ link('quote',r.id) }}">Enter quote</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5"><h2>Request unit prices from a vendor</h2><p>Choose from {{ items|length }} material items or add your own. Review the email before delivery.</p><a href="{{ link('edit') }}">Create your first request →</a></td></tr>{% endfor %}</tbody></table></section>
+{% endif %}</div>
+{% endblock %}

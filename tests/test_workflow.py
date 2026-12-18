@@ -23,6 +23,56 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_price_checker(self):
+        import re
+        from portal.price_checker import state,rate_options
+        c=self.login('owner@example.test','owner-test-password')
+        url='/company/price-checker'
+        def stamp(path):
+            page=c.get(path)
+            self.assertEqual(page.status_code,200)
+            return re.search('name="version" value="(.*?)"',page.text)[1]
+        def act(path,action,**kw):
+            return self.post(c,path,dict(action=action,version=stamp(path),**kw),200 if action=='review' else 302)
+        items=url+'?view=items'
+        act(items,'material',group='Plumbing',custom='Tub filler',tier='on',unit='EA')
+        edit=url+'?view=edit'
+        for level in ['Entry Level','Mid-Level','Upper-Level']:
+            self.assertIn('Avg. '+level+' Tub filler',c.get(edit).text)
+        preview=act(edit,'draft',item=['bar10','bar20'],newemail='abc@example.test',vendorname='ABC',
+            intro='Hello there',outro='Thank you').location
+        self.assertIn('1 EA  |  15 mm',c.get(preview).text)
+        self.assertIn('Hello there',c.get(preview).text)
+        self.assertIn('Thank you',c.get(preview).text)
+        rid=preview.split('id=')[-1]
+        with patch('portal.price_checker.smtp_ready',return_value=True),patch('portal.price_checker.delivery') as send:
+            old=stamp(preview)
+            act(preview,'send')
+            self.post(c,preview,dict(action='send',version=old),409)
+            send.assert_called_once()
+        quote=url+'?view=quote&id='+rid
+        values={'cost:bar10':'12.50','ref':'Q-123'}
+        self.assertIn('Apply 1 price',act(quote,'review',**values).text)
+        rates=act(quote,'apply',**values).location
+        self.assertIn('Partially priced',c.get(url).text)
+        with database() as db:
+            key=next(iter(state(db)['rates']))
+        params=dict(rate=key,percent='-5',email='abc@example.test')
+        self.assertIn('11.88',act(rates,'review',**params).text)
+        act(rates,'apply',**params)
+        self.assertIn('Q-123',c.get(url+'?view=history').text)
+        self.assertIn('Repeat request',c.get(url+'?view=repeat&id='+rid).text)
+        path=self.post(c,'/projects',dict(name='Vendor rates',closeout='10000')).location
+        self.assertIn('pc:'+key,c.get(path+'/t/estimate/new').text)
+        self.post(c,path+'/t/estimate/new',dict(title='Test rates',lines='15 mm fibreglass rebar · 10 ft',
+            lines_unit='EA',lines_catalog_id='pc:'+key,lines_price='11.88',lines_quantity='2',
+            category='Foundation',pricing='Markup',rate='0'))
+        with database(write=True) as db:
+            line=entries(db,path.split('/')[-1],'estimate')[0]['data']['lines'][0]
+            self.assertEqual((line['vendor'],line['total']),('ABC',2376))
+            self.assertEqual(rate_options(db)['pc:'+key]['price'],1188)
+            db.run("DELETE FROM settings WHERE key='price_checker'")
+
     def test_winter_transfer(self):
         import re
         c=self.login("owner@example.test","owner-test-password")
@@ -73,6 +123,7 @@ class PortalWorkflow(unittest.TestCase):
         client=self.login('design@steps.test')
         self.assertEqual(client.get('/standards/workflows').status_code,403)
         self.assertEqual(client.get(path+'/footings').status_code,403)
+        self.assertEqual(client.get('/company/price-checker').status_code,403)
         proposal=self.post(owner,path+'/t/proposal/new?space=design',dict(title='Design',type='Design Services Proposal',
                           signatures='1',tax='13',fee='1500')).location.split("?")[0].split('/')[-1]
         self.act(owner,pid,proposal,'issue')
