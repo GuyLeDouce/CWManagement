@@ -310,17 +310,37 @@ def project_defaults(db, pid):
     record = db.one("SELECT payload FROM project_defaults WHERE project=?", (pid,))
     return json.loads(record["payload"]) if record else {"categories": [], "pricing": "Markup", "rate": 0}
 
+from . import workspaces
+
+@app.get("/find")
+def find_records():
+    q=request.args.get("q","").strip()[:80]
+    with database() as db:
+        results=[dict(label=p["name"],hint=p["phase"],url=url_for("project_home",pid=p["id"],space="all"))
+                 for p in workspaces.projects_for(db) if q.casefold() in (p["name"]+" "+(p["address"] or "")).casefold()]
+        if len(q)>=2:
+            for r in workspaces.project_rows(db,sorted(tabs(g.user["role"])),q):
+                results.append(dict(label=r["title"],hint=r["project_name"]+" · "+LABELS[r["kind"]],
+                                    url=url_for("detail",pid=r["project"],identifier=r["id"])))
+                if len(results)>=60:
+                    break
+    return jsonify(results)
+
 @app.get("/")
 def portfolio():
     with database() as db:
-        if g.user["role"] in {"owner", "operations"}:
-            projects = db.all("SELECT * FROM projects ORDER BY created DESC")
-        else:
-            projects = db.all("SELECT p.* FROM projects p JOIN members m ON m.project=p.id "
-                              "WHERE m.uid=? ORDER BY p.created DESC", (g.user["id"],))
+        projects=workspaces.projects_for(db)
+        if len(projects)==1 and g.user["role"] not in MANAGEMENT and "list" not in request.args:
+            return redirect(url_for("project_home",pid=projects[0]["id"],space="all"))
+        items=list(workspaces.project_rows(db,["todo","proposal","change","spec","photo","bid","po","warranty"]))
+        queue=workspaces.priorities(items)
+        covers={}
+        for r in items:
+            if workspaces.cover([r]):
+                covers.setdefault(r["project"],r)
         leads = entries(db, kind="lead") if g.user["role"] in COMPANY else []
         templates = entries(db, kind="template") if g.user["role"] in COMPANY else []
-    return render_template("portfolio.html", projects=projects, leads=leads, templates=templates,
+    return render_template("portfolio.html", projects=projects, leads=leads, templates=templates, queue=queue, covers=covers, today=now()[:10],
                            may_create_project=g.user["role"] in COMPANY, phases=PHASES)
 
 def new_project(db, name, address, due, closeout, template=None):
@@ -370,18 +390,20 @@ def project_home(pid):
     with database() as db:
         project = project_access(db, pid)
         role = g.user["role"]
-        rows = [row for row in entries(db, pid) if visible(row, g.user)]
-        schedule = sorted((row for row in rows if row["kind"] == "schedule" and row["status"] in {"Published", "Complete"}),
-                          key=lambda row: (row["data"].get("start") or "9999", row["data"].get("milestone") or "9"))
-        actions = [row for row in rows if row["kind"] in {"proposal", "change", "todo", "spec"}
-                   and row["status"] in {"Issued", "Open", "Requested", "Published"}
-                   and (row["kind"] != "spec" or row["data"].get("type") == "Selection")]
+        overview=request.args.get("space")=="all"
+        rows=[r for r in entries(db,pid,space="all" if overview else g.space) if visible(r,g.user)]
+        rows=[r for r in rows if not (r["parent"] and r["kind"] in {"file","photo"}) or visible(entry(db,r["parent"],pid),g.user)]
+        schedule=sorted((r for r in rows if r["kind"]=="schedule" and r["status"] in {"Published","Complete"}
+                         and r["data"].get("milestone") in (None,"")),key=lambda r:r["data"].get("start") or "9999")
+        actions=workspaces.priorities(rows)
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
         photos = [row for row in rows if row["kind"] == "photo"][:4]
         combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", project=project, finance=finances, combined=combined, schedule=schedule,
+    return render_template("home.html", project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
+                           stock=[r for r in rows if r["kind"]=="inventory"][:5],partner_records=[r for r in rows if r["kind"] in {"bid","po"}][:8],overview=overview,cover=workspaces.cover(rows),shortcuts=workspaces.shortcuts(pid),
+                           today=now()[:10],
                            actions=actions, updates=updates, photos=photos,
                            may_authorize=role in settings["construction_roles"],
                            early_due=bool(project["due"] and project["due"] <= now()[:10] and not project["construction_authorized"]))
@@ -1822,6 +1844,22 @@ def operations():
     period=request.args.get("period","open")
     counts=defaultdict(int)
     with database(write=request.method=="POST") as db:
+        view_key="queue_views."+g.user["id"]
+        saved=source(db,view_key) or {}
+        if request.method=="POST" and request.form.get("intent") in ("save-view","remove-view"):
+            label=read_text("label",50)
+            query=read_text("query",100)
+            if request.form["intent"]=="remove-view":
+                saved.pop(label,None)
+            else:
+                if period not in {"review","drafts","open","mine","overdue","week","unbilled","unread","messages","activity"} or not label:
+                    abort(400)
+                if len(saved)>=20 and label not in saved:
+                    flash("Remove a saved view before adding another.","error")
+                    return redirect(url_for("operations",period=period))
+                saved[label]=dict(period=period,query=query)
+            records.save(db,view_key,saved)
+            return redirect(url_for("operations",period=period,q=query))
         marker="inbox."+g.user["id"]
         if request.method=="POST":
             records.save(db,marker,now())
@@ -1862,6 +1900,10 @@ def operations():
                     active=data["posted_total"]>data.get("payments",0)+data.get("qb_credit",0)+data.get("tm_credit",0)
                     status="Outstanding" if active else "Settled"
                 filters=["activity"]
+                if status=="Draft":
+                    filters.append("drafts")
+                if active and status!="Draft" and kind!="schedule" and kind!="comment":
+                    filters.append("review")
                 if active:
                     filters.append("open")
                     if due and due<str(today):
@@ -1886,7 +1928,7 @@ def operations():
         tasks.sort(key=lambda r:r["updated"],reverse=True)
     else:
         tasks.sort(key=lambda r:r["due"] or "9999")
-    return render_template("operations.html",alerts=alerts,counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
+    return render_template("operations.html",saved=saved,alerts=alerts,counts=counts,tasks=tasks,period=period,today=str(today),finance=role in FINANCE)
 
 def build_tasks(db, pid):
     if g.space != "build" or g.user["role"] not in MANAGEMENT | CREW:
@@ -2308,7 +2350,7 @@ def room_home(pid):
                 if intent=="add":
                     added=[]
                     for k in request.form.getlist("kind"):
-                        count=int(request.form.get("qty_"+k) or 0)
+                        count=1 if request.form.get("single")=="1" else int(request.form.get("qty_"+k) or 0)
                         if count<0 or len(added)+count>80:
                             raise ValueError("Add up to 80 rooms at once.")
                         for _ in range(count):
@@ -2541,6 +2583,7 @@ def build_guide(pid):
         project=project_access(db,pid)
         if writing: db.lock(pid)
         state=linked_rooms(db,pid)
+        room_version = None if writing else records.version([state, rooms.library(db), entries(db,pid)])
         b=state.setdefault('builder',dict(drafts={},config={}))
         if writing and URL and '"action":"template"' in request.form.get('change',''):
             db.run('SELECT pg_advisory_xact_lock(8325617)')
@@ -2563,7 +2606,8 @@ def build_guide(pid):
             current=revision()
             for key,value in results.items():
                 if key in stale or drafts[key].get('ready')!=guide.stamp(drafts[key],value): drafts[key].pop('ready',None)
-            return render_template('guide.html',project=project,kind='builder',payload=dict(builder=b,templates=templates,
+            return render_template('guide.html',project=project,kind='builder',room_version=room_version,
+                floors=rooms.FLOORS,recipes=sorted(defaults['recipes']),spaces=state['rooms'],payload=dict(builder=b,templates=templates,
                 version=current,steps=guide.STEPS,results=results,catalog=guide.catalog(catalog)))
         if request.form.get('version')!=revision():
             return jsonify(error='Another edit or pricing change occurred. Reload before continuing.'),409

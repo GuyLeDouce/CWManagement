@@ -23,6 +23,49 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_overview_and_draws(self):
+        c,path,pid,_=self.build_trial("overview")
+        self.assertIn("0 of 0",c.get(path+"?space=all").text)
+        task=self.add(c,pid,"schedule","Cabinetry",start="2027-03-01",workdays=1,audience="shared")
+        self.act(c,pid,task,"publish")
+        self.assertIn("0 of 1",c.get(path+"?space=all").text)
+        self.assertIn("0 of 0",c.get(path+"?space=design").text)
+        self.assertIn("Move-in",c.get(path+"/t/schedule").text)
+        client=self.login("overviewclient@example.test")
+        self.assertEqual(client.get("/").location,path+"?space=all")
+        self.assertIn("Cabinetry",client.get(path+"?space=all").text)
+
+    def test_workspace_search_and_membership(self):
+        from portal.domain import insert
+        c,path,pid,_=self.build_trial("discover")
+        with database(write=True) as db:
+            insert(db,pid,"todo","Sample staff task","owner",status="Open",audience="internal")
+            insert(db,pid,"todo","Sample client task","owner",status="Open",audience="client")
+        client=self.login("discoverclient@example.test")
+        self.assertEqual([r["label"] for r in client.get("/find?q=Sample").json],["Sample client task"])
+        self.assertEqual([r["label"] for r in client.get("/find").json],["Trial discover"])
+        self.assertIn("Sample staff task",c.get("/find?q=Sample").text)
+        self.assertNotIn("Sample staff task",client.get(path+"?space=all").text)
+
+    def test_saved_views_are_personal(self):
+        c,path,pid,_=self.build_trial("viewowner")
+        url="/operations?period=week"
+        self.post(c,url,dict(intent="save-view",label="Weekly site tasks",query="framing"))
+        self.assertIn("Weekly site tasks",c.get(url).text)
+        other=self.login("viewownerclient@example.test")
+        self.assertNotIn("Weekly site tasks",other.get(url).text)
+        self.post(c,url,dict(intent="remove-view",label="Weekly site tasks"))
+        self.assertNotIn("Weekly site tasks",c.get(url).text)
+
+    def test_builder_add_room(self):
+        import re
+        c,path,pid,_=self.build_trial("roomstart")
+        html=c.get(path+"/builder").text
+        version=re.search('name="version" value="([^"]+)"',html)[1]
+        response=self.post(c,path+"/rooms",dict(intent="add",single="1",floor="Main floor",kind="Bedroom",version=version))
+        self.assertIn("room=",response.location)
+        self.assertIn("Bedroom",c.get(response.location).text)
+
     def test_post_draw_credit(self):
         from portal.domain import insert,entry
         from portal.allowances import final_credit

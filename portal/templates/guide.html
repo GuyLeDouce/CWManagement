@@ -5,7 +5,15 @@
 <div class="breadcrumb">{{ project.name }} / Build</div>
 <div class="page-head"><h1>Project builder</h1><span role="status" id="saved">Internal workspace</span></div>
 <div class="buttons rollup"><a class="btn" href="{{url_for('plan_takeoff',pid=project.id)}}">Trace floor plans</a><a class="btn secondary" href="{{url_for('pricing_pack',pid=project.id)}}">Request pricing</a><a class="btn secondary" href="{{url_for('planning',pid=project.id)}}">Schedule</a><a class="btn secondary" href="{{url_for('ofc_workspace',pid=project.id)}}">OFC readiness</a></div>
-<div id="stage"></div>
+<section class="card cw-room-start">
+<div class="cw-label">Manual takeoff</div><h2>Start a room</h2>
+<form method="post" action="{{ url_for('room_home',pid=project.id) }}">{{ shield() }}
+<input type="hidden" name="version" value="{{ room_version }}"><input type="hidden" name="intent" value="add"><input type="hidden" name="single" value="1">
+<label>Floor or area<select required name="floor">{% for floor in floors %}<option {{ 'selected' if floor=='Main floor' }}>{{ floor }}</option>{% endfor %}</select></label>
+<label>Room type<select required name="kind"><option value="">Choose a room</option>{% for recipe in recipes %}<option>{{ recipe }}</option>{% endfor %}</select></label>
+<button class="btn">Add &amp; configure →</button></form>
+{% if spaces %}<h3>Continue a room</h3><div class="buttons">{% for rid,r in spaces.items() %}<a class="btn secondary" href="{{ url_for('room_home',pid=project.id,room=rid) }}">{{ r.floor }} · {{ r.name }}</a>{% endfor %}</div>{% endif %}
+</section><div id="stage"></div>
 </div>
 <script defer src="{{ url_for('static',filename='guide.js') }}"></script>
 {% endblock %}

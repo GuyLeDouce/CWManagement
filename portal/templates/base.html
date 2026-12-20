@@ -6,32 +6,34 @@
 <title>{% block title %}Cedar Winds Design-Build Portal{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
 <script defer src="{{ url_for('static', filename='portal.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='workspace.css') }}">
+<script defer src="{{ url_for('static',filename='workspace.js') }}"></script>
 </head>
-<body>
+{% set role=g.user.role if g.user else 'guest' %}
+{% set allowed=role_tabs(role) if g.user else [] %}
+<body class="cw role-{{ role }} view-{{ request.endpoint }}">
 {% macro shield() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endmacro %}
 {% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static',filename='icons.svg') }}#{{ name }}"></use></svg>{% endmacro %}
 <header class="topbar">
-<a href="{{ url_for('portfolio') }}" class="brand"><img src="{{ url_for('static', filename='logo.webp') }}" alt="Cedar Winds Design-Build"><span>Project Portal</span></a>
+{% if g.user %}<button class="cw-menu" data-show="tools" aria-label="Open navigation">☰</button>{% endif %}
+<a href="{{ url_for('portfolio') }}" class="brand"><img src="{{ url_for('static', filename='logo.webp') }}" alt="Cedar Winds Design-Build"></a>
 {% if g.user %}
-<nav class="toplinks" aria-label="Company"><a href="{{ url_for('portfolio') }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a><a href="{{ url_for('operations') }}">Operations</a>
-{% if g.user.role in ["owner","operations","pm","finance"] %}<a href="{{ url_for("standards") }}">Standards</a>{% endif %}
-{% if g.user.role in ['owner','operations','finance','admin'] %}
-<a href="{{ url_for('company',kind='lead') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'lead' }}">Leads</a>
-<a href="{{ url_for('company',kind='report') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'report' }}">Reports</a>
-<details class="top-menu"><summary>Company</summary><div class="menu-pop">{% if g.user.role in ['owner','operations'] %}<a href="{{ url_for('checker.home') }}">Price Checker</a><a href="{{ url_for('checker.home',view='items') }}">Material Items</a>{% endif %}<a href="{{ url_for('directory',section='contacts') }}">Contacts &amp; trade directory</a><a href="{{ url_for('directory',section='catalog') }}">Cost catalog &amp; templates</a><a href="{{ url_for('company',kind='people') }}">People & Partners</a><a href="{{ url_for('company',kind='template') }}">Templates</a>{% if 'estimate' in role_tabs(g.user.role) %}<a href="{{ url_for('room_library') }}">Room library</a>{% endif %}<a href="{{ url_for('company',kind='settings') }}">Settings</a></div></details>
-{% endif %}</nav>
+<nav class="cw-top"><a href="{{ url_for('portfolio',list=1) }}">Projects</a><a href="{{ url_for('operations',period='mine') }}">My work</a>
+{% if role in ['owner','operations','finance','admin'] %}<a href="{{ url_for('company',kind='lead') }}">Leads</a><a href="{{ url_for('company',kind='report') }}">Reports</a>{% endif %}
+<button data-show="tools">All tools {{ icon('right') }}</button></nav>
+<button class="cw-search" data-show="finder" aria-label="Search projects and records"><svg class="icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Search</span><kbd>⌘ K</kbd></button>
 <details class="top-menu account"><summary><span class="avatar">{{ g.user.name[:1] }}</span><span class="account-name">{{ g.user.name }}</span></summary><div class="menu-pop"><small>{{ roles[g.user.role] }}</small><a href="{{ url_for('help_page') }}">How to use the portal</a><form method="post" action="{{ url_for('auth.logout') }}">{{ shield() }}<button class="text-button">Sign out</button></form></div></details>
 {% endif %}
 </header>
-{% if g.user and project %}
-<div class="layout">
-<aside class="sidebar">
-<a class="backlink" href="{{ url_for('portfolio') }}">{{ icon('left') }} All projects</a>
-<div class="project-label"><strong>{{ project.name }}</strong><span>{{ project.phase }}</span></div>
+{% if g.user %}
+<dialog id="finder" data-source="{{ url_for('find_records') }}"><div class="card-head"><h2>Find anything</h2><button data-close aria-label="Close">×</button></div>
+<input type="search" placeholder="Project, address, tool or record title" aria-label="Find" autofocus><div id="matches" aria-live="polite"></div></dialog>
+<dialog id="tools" class="cw-drawer"><div class="card-head"><h2>All tools</h2><button data-close aria-label="Close">×</button></div>
+{% if project %}<div class="cw-label">{{ project.name }} · {{ g.space|title }}</div>
 <nav aria-label="Project sections">
 {% if g.space=="design" and g.user.role not in ["field","shop","trade","vendor"] %}<a class="nav-item" href="{{ url_for("design_steps",pid=project.id) }}">{{ icon("schedule") }}Design steps</a>{% endif %}
 {% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item" href="{{ url_for("build_stages",pid=project.id) }}">{{ icon("estimate") }}Build stages</a>{% endif %}
-<a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id) }}">{{ icon('home') }}Overview</a>
+<a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id,space='all') }}">{{ icon('home') }}Overview</a>
 {% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item {{ "selected" if request.endpoint=="build_guide" }}" href="{{ url_for("build_guide",pid=project.id) }}">{{ icon("estimate") }}Project builder</a><a class="nav-item {{ "selected" if request.endpoint=="plan_takeoff" }}" href="{{ url_for("plan_takeoff",pid=project.id) }}">{{ icon("plan") }}Plan takeoff</a>{% endif %}
 {% if g.space=='build' and g.user.role not in ['trade','vendor'] %}<a class="nav-item {{ 'selected' if kind=='rooms' }}" href="{{ url_for('room_home',pid=project.id) }}">{{ icon('home') }}Rooms &amp; spaces</a>{% endif %}
 {% if g.space=='build' and 'estimate' in role_tabs(g.user.role) %}<a class="nav-item {{ 'selected' if request.endpoint=='ofc_workspace' }}" href="{{ url_for('ofc_workspace',pid=project.id) }}">{{ icon('proposal') }}OFC readiness</a>{% endif %}
@@ -47,20 +49,41 @@
 {% if g.user.role in ['owner','operations','pm','admin'] %}
 <a class="nav-item manage-link" href="{{ url_for('manage_project',pid=project.id) }}">{{ icon('settings') }} Project settings</a>
 {% endif %}
-</aside>
-{% else %}<div class="layout wide">{% endif %}
+{% endif %}<div class="nav-group">Workspace</div><nav class="company-tools" aria-label="Company"><a href="{{ url_for('portfolio',list=1) }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a><a href="{{ url_for('operations') }}">Operations</a>
+{% if g.user.role in ["owner","operations","pm","finance"] %}<a href="{{ url_for("standards") }}">Standards</a>{% endif %}
+{% if g.user.role in ['owner','operations','finance','admin'] %}
+<a href="{{ url_for('company',kind='lead') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'lead' }}">Leads</a>
+<a href="{{ url_for('company',kind='report') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'report' }}">Reports</a>
+<details class="company-full" open><summary>Company</summary><div class="company-items">{% if g.user.role in ['owner','operations'] %}<a href="{{ url_for('checker.home') }}">Price Checker</a><a href="{{ url_for('checker.home',view='items') }}">Material Items</a>{% endif %}<a href="{{ url_for('directory',section='contacts') }}">Contacts &amp; trade directory</a><a href="{{ url_for('directory',section='catalog') }}">Catalog &amp; templates</a><a href="{{ url_for('company',kind='people') }}">People & Partners</a><a href="{{ url_for('company',kind='template') }}">Templates</a>{% if 'estimate' in role_tabs(g.user.role) %}<a href="{{ url_for('room_library') }}">Room library</a>{% endif %}<a href="{{ url_for('company',kind='settings') }}">Settings</a></div></details>
+{% endif %}</nav>
+</dialog>
+{% endif %}
+<div class="layout wide">
 <main class="main">
 {% for category,message in get_flashed_messages(with_categories=true) %}<div role="status" class="notice {{ category }}">{{ message }}</div>{% endfor %}
 {% if project and g.user %}
-<nav class="spaces" aria-label="Project workspace">
+<div class="cw-context">
+<button data-show="finder" class="cw-switch">{{ icon('home') }} {{ project.name }} ▾</button>
+<nav class="cw-tabs" aria-label="Project workspace">
+<a href="{{ url_for('project_home',pid=project.id,space='all') }}" class="{{ 'current' if overview }}">Overview</a>
 {% for space in ['design','build'] %}
-<a class="{{ 'current' if space == g.space and kind != 'warranty' }}" href="{{ url_for('module',pid=project.id,kind=kind,space=space) if request.endpoint=='module' and kind!='warranty' else url_for('project_home',pid=project.id,space=space) }}">{{ space|title }}</a>
+<a class="{{ 'current' if not overview and space == g.space and kind != 'warranty' }}" href="{{ url_for('module',pid=project.id,kind=kind,space=space) if request.endpoint=='module' and kind!='warranty' else url_for('project_home',pid=project.id,space=space) }}">{{ space|title }}</a>
 {% endfor %}
 {% if 'warranty' in role_tabs(g.user.role) %}<a class="{{ 'current' if kind=='warranty' }}" href="{{ url_for('module',pid=project.id,kind='warranty') }}">Warranty</a>{% endif %}
-<small>{{ project.name }} · {{ g.space|title if kind!='warranty' else 'Handover' }}</small></nav>
+</nav><button data-show="tools" class="cw-more">Project tools ☰</button></div>
+{% if not overview and kind!='warranty' and role in ['owner','operations','pm','finance'] %}
+{% if g.space=='build' %}
+{% set flow=[('build_stages','Stages'),('plan_takeoff','Takeoff'),('room_home','Rooms'),('build_guide','Builder'),('footing_takeoff','Footings'),('tm_allowances','Allowances'),('worksheet','Worksheet'),('pricing_pack','Pricing'),('ofc_workspace','OFC review')] %}
+<details class="cw-flow" {{ 'open' if request.endpoint in flow|map(attribute=0)|list or request.endpoint=='project_home' }}>
+<summary>Build workflow</summary><div>{% for endpoint,label in flow %}<a href="{{ url_for(endpoint,pid=project.id) }}" class="{{ 'current' if request.endpoint==endpoint }}"><small>{{ '%02d'|format(loop.index) }}</small>{{ label }}</a>{% endfor %}</div></details>
+{% else %}<div class="cw-links"><a href="{{ url_for('design_steps',pid=project.id) }}">Design steps</a>{% for item in ['proposal','estimate','schedule','invoice'] %}<a href="{{ url_for('module',pid=project.id,kind=item) }}">{{ labels[item] }}</a>{% endfor %}</div>{% endif %}
+{% endif %}
 {% endif %}
 {% block body %}{% endblock %}
-</main>
-</div>
-</body>
-</html>
+</main></div>
+{% if g.user %}<nav class="cw-dock"><a href="{{ url_for('portfolio',list=1) }}">{{ icon('home') }}Projects</a>
+{% if project %}<a href="{{ url_for('project_home',pid=project.id,space='all') }}">{{ icon('plan') }}Overview</a>
+{% if role in ['field','shop'] %}<a href="{{ url_for('hours',pid=project.id) }}">{{ icon('schedule') }}Hours</a>{% else %}<a href="{{ url_for('module',pid=project.id,kind='message') }}">{{ icon('message') }}Messages</a>{% endif %}
+{% else %}<a href="{{ url_for('operations') }}">{{ icon('todo') }}My work</a>{% endif %}
+<button data-show="tools">{{ icon('settings') }}Tools</button></nav>{% endif %}
+</body></html>

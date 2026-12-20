@@ -1,17 +1,28 @@
 {% extends "base.html" %}
 {% block body %}
-<div class="page-head"><div><h1>Projects</h1><p>{{ 'Manage design and construction across your projects.' if may_create_project else 'Open a project to see the latest activity.' }}</p></div>{% if may_create_project %}<a class="btn" href="#new-project">{{ icon('plus') }} New project</a>{% endif %}</div>
+<div class="page-head cw-intro"><div><div class="cw-label">{{ roles[role] }} &nbsp; / &nbsp; {{ today }}</div>
+<h1>{{ 'My work' if is_management else 'My projects' }}</h1></div>
+{% if may_create_project %}<button class="btn" data-show="create">{{ icon('plus') }} New project</button>{% endif %}</div>
+<div class="cw-board"><section class="cw-feature"><div class="cw-label">Across {{ projects|length }} projects</div>
+<h2>{{ queue|length }} {{ 'item' if queue|length==1 else 'items' }} to review</h2>
+<a href="{{ url_for('operations',period='mine') }}">Assigned to me {{ icon('right') }}</a>
+<a href="{{ url_for('operations',period='overdue') }}">Overdue {{ icon('right') }}</a>
+<a href="{{ url_for('operations',period='week') }}">Next seven days {{ icon('right') }}</a></section>
+<section class="card"><div class="card-head"><h2>Priority list</h2><a href="{{ url_for('operations') }}">All activity →</a></div>
+{% for r in queue[:4] %}<a class="list-row linked" href="{{ url_for('detail',pid=r.project,identifier=r.id) }}"><div><strong>{{ r.title }}</strong><small>{{ r.project_name }} · {{ labels[r.kind] }}</small></div><span class="status {{ 'late' if r.data.due and r.data.due<today }}">{{ r.data.due or r.status }}</span></a>
+{% else %}<p>You're caught up on reviews.</p><a href="{{ url_for('operations',period='messages') }}">Read conversations →</a>{% endfor %}</section></div>
+<div class="card-head cw-project-title"><h2>Projects <small>{{ projects|length }}</small></h2><input type="search" placeholder="Filter projects" aria-label="Filter projects" data-find=".project-grid .project-card"></div>
 <div class="project-grid">
-{% for project in projects %}<a class="project-card" href="{{ url_for('project_home',pid=project.id,space='design' if project.phase=='Design' else 'build') }}"><div class="project-art" aria-hidden="true">{{ icon('home') }}</div><div class="project-card-content"><span class="status">{{ project.phase }}</span><h2>{{ project.name }}</h2><p>{{ project.address }}</p><span class="project-open">Open project {{ icon('right') }}</span></div></a>
-{% else %}<div class="empty card">{{ icon('home') }}<h2>No projects yet</h2><p>{{ 'Create a project or convert a lead after the consultation.' if may_create_project else 'Projects appear here once Cedar Winds gives you access.' }}</p></div>{% endfor %}
+{% for project in projects %}<a class="project-card" href="{{ url_for('project_home',pid=project.id,space='all') }}"><div class="project-art" aria-hidden="true">{% if project.id in covers %}<img alt="" loading="lazy" src="{{ url_for('download',pid=project.id,identifier=covers[project.id].id,inline=1) }}">{% else %}{{ icon('home') }}{% endif %}</div><div class="project-card-content"><span class="status">{{ project.phase }}</span><h2>{{ project.name }}</h2><p>{{ project.address }}</p><span class="project-open">Open project {{ icon('right') }}</span></div></a>
+{% else %}<div class="empty card">{{ icon("home") }}<h2>No projects yet</h2><p>{{ 'Create a project or convert a lead after the consultation.' if may_create_project else 'Projects appear here once Cedar Winds gives you access.' }}</p></div>{% endfor %}
 </div>
 {% if may_create_project %}
-<div class="two-col portfolio-lower">
+<dialog id="create" class="cw-drawer"><button data-close aria-label="Close">×</button>
 <section class="card" id="new-project"><h2>New project</h2><form class="stack" method="post" action="{{ url_for('create_project') }}">{{ shield() }}
 <label>Project name<input name="name" required placeholder="Project name"></label><label>Property address<input name="address"></label>
 <div class="pair"><label>Pre-construction due date<input type="date" name="due"></label><label>Move-in draw amount<input name="closeout" type="number" min="0" step=".01" value="10000"></label></div>
 {% if templates %}<label>Project template<select name="template"><option value="">Blank project</option>{% for item in templates if item.data.template_type == 'Project' %}<option value="{{ item.id }}">{{ item.title }}</option>{% endfor %}</select></label>{% endif %}
-<button class="btn">Create project</button></form></section>
+<button class="btn">Create project</button></form></section></dialog><div class="portfolio-lower">
 <section class="card"><div class="card-head"><h2>Recent leads</h2><a href="{{ url_for('company',kind='lead') }}">All leads {{ icon('right') }}</a></div>
 {% for lead in leads[:4] %}<div class="list-row"><div><strong>{{ lead.title }}</strong><small>{{ lead.data.get('email','') }}</small></div><span class="status">{{ lead.status }}</span></div>{% else %}<p class="muted">Website inquiries and manually entered leads appear here.</p>{% endfor %}</section>
 </div>

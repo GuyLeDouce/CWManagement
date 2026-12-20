@@ -3,11 +3,12 @@
 <div class="page-head"><h1>Labour progress</h1><a class="btn secondary" href="{{ url_for('hours',pid=project.id) }}">Review hours</a></div>
 <p>Alerts include approved and pending hours after daily rounding. Physical progress follows the schedule until a manager confirms a value. Clear the confirmation to follow the schedule again.</p>
 {% if unlinked %}<p class="notice">{{ unlinked/100 }} unlinked hours excluded from activity totals.</p>{% endif %}
+<input type="search" aria-label="Filter activities" placeholder="Filter activities or dates" data-find=".cw-task">
 <div class="stack">
 {% for t in tasks|sort(attribute='alert',reverse=true) %}
 {% set p=t.plan %}
-<section class="card" id="{{ t.id }}">
-<h2>{{ t.title }} · {{ t.data.start }}</h2>
+<details class="card cw-task" id="{{ t.id }}" {{ "open" if t.alert }}>
+<summary>{{ t.title }} · {{ t.data.start or "Unscheduled" }} · {{ (t.approved+t.pending)/100 }} h</summary>
 {% if t.alert %}<p class="notice"><strong>Budget alert · {{ t.alert }}% threshold reached</strong></p>{% endif %}
 <div class="two-col"><div><h3>Hours</h3>
 {{ t.approved/100 }} approved + {{ t.pending/100 }} pending
@@ -34,7 +35,7 @@
 <label>Quantity unit<input name="unit" value="{{ p.unit }}"></label>
 <label>Alert thresholds (%)<input required name="levels" value="{{ p.levels|join(', ') if p else '75, 90, 100, 110' }}"></label></div>
 <button class="btn">Save activity</button></form></details>
-</section>
+</details>
 {% else %}<section class="card">Add an activity to the Build schedule to start tracking labour.</section>{% endfor %}
 </div>
 {% endblock %}

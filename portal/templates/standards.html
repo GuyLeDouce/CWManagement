@@ -36,10 +36,12 @@
 <label>Topic<select name="section"><option value="">All topics</option>{% for name in sections %}<option {{ 'selected' if section==name }}>{{ name }}</option>{% endfor %}</select></label>
 <button class="btn">Search</button><a href="{{ url_for('standards') }}">Clear</a></form>
 {% for r in rows %}
+{% if loop.index0%20==0 %}<details class="cw-batch" {{ 'open' if rows|length<=20 }}><summary>Decisions {{ r.number }}–{{ rows[[loop.index0+19,rows|length-1]|min].number }}</summary>{% endif %}
 <details {{ 'open' if rows|length==1 }}><summary><strong>{{ r.number }}</strong> · {{ r.title }}</summary>
 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ r.answer }}</p>
 <details><summary>Original discussion and options</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ r.history }}</p></details>
 </details>
+{% if loop.last or loop.index%20==0 %}</details>{% endif %}
 {% else %}<p>No decisions match this search.</p>{% endfor %}
 </section>
 {% endblock %}
