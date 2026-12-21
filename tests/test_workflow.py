@@ -338,6 +338,39 @@ class PortalWorkflow(unittest.TestCase):
             issue_proposal(db,project,proposal,preview=True)
             self.assertEqual(proposal['data']['snapshot']['budget_groups'][0]['cost'],2100000)
 
+    def test_selection_to_delivery(self):
+        from portal.domain import insert,entry
+        c,path,pid,users=self.build_trial('readyorder')
+        with c.session_transaction() as s:author=s['uid']
+        with database(write=True) as db:
+            selection=insert(db,pid,'spec','Door',author,status='Released',data=dict(type='Selection',category='Doors',choice=0,options=[dict(name='Red oak')]))
+        url=path+'/exchange'
+        form=dict(action='purchase',selection=selection,partner=users['trade'],due='2027-05-04',amount='445')
+        self.post(c,url,dict(form,partner=users['client']),403)
+        order=self.post(c,url,form).location.split('/')[-1]
+        self.post(c,url,form,409)
+        self.act(c,pid,order,'issue')
+        with database() as db:
+            row=entry(db,order)
+            task=entry(db,row['data']['delivery_task'])
+            self.assertEqual((task['status'],task['data']['start']),('Draft','2027-05-04'))
+        self.act(c,pid,order,'void')
+        with database() as db:self.assertEqual(entry(db,task['id'])['status'],'Voided')
+
+    def test_import_variants(self):
+        c,path,pid,users=self.build_trial('importvariants')
+        url=path+'/exchange'
+        rows=b'Room Name\tDescription\tQty\tUnits\tNotes\nKitchen\tRebar tie wire\t5\tROLL\textra'
+        self.post(c,url,dict(action='chief',file=(io.BytesIO(rows),'takeoff.tsv')))
+        self.assertIn('Rebar tie wire',c.get(url).text)
+        self.post(c,path+'/invoices?space=design',dict(kind='Design',title='Visit',amount='100',tax='13'))
+        with database() as db:rid=entries(db,pid,'invoice',space='design')[0]['id']
+        self.post(c,path+'/invoices/'+rid+'/reconcile',dict(reference='reg3',amount='113',payments='20'))
+        rows=b'Num,Amount,Payments,Credits\nreg3,113,20,0'
+        result=self.post(c,url,dict(action='references',file=(io.BytesIO(rows),'invoice.csv')),200)
+        self.assertIn('Matched',result.text)
+        self.post(c,url,dict(action='references',file=(io.BytesIO(rows.replace(b'reg3',b'unknown')),'invoice.csv')),400)
+
     def test_exchange_notes(self):
         c,path,pid,users=self.build_trial('notesx')
         url=path+'/exchange'

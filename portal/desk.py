@@ -123,6 +123,7 @@ def briefing(db,projects):
         due=sum(m['cash'].get('due',0) for m in metrics),remaining=sum(m['cash'].get('complete',0) for m in metrics))
 
 def calendar(panel,project):
+    from .records import version
     from flask import Response
     def clean(value):
         return str(value).replace('\\','\\\\').replace('\n','\\n').replace('\r','').replace(',','\\,').replace(';','\\;')
@@ -133,7 +134,7 @@ def calendar(panel,project):
         if not row['data'].get('start'):continue
         start=date.fromisoformat(row['data']['start'])
         end=date.fromisoformat(row['data'].get('finish') or str(start))+timedelta(days=1)
-        lines.extend(['BEGIN:VEVENT','UID:'+row['id']+'@thebetterwaytobuild.com','DTSTAMP:'+stamp,
+        lines.extend(['BEGIN:VEVENT','UID:'+row['id']+'@thebetterwaytobuild.com','DTSTAMP:'+stamp,'X-CW-VERSION:'+version(row['data']),
                       'DTSTART;VALUE=DATE:'+start.strftime('%Y%m%d'),'DTEND;VALUE=DATE:'+end.strftime('%Y%m%d'),
                       'SUMMARY:'+clean(project['name']+' · '+row['title']),'END:VEVENT'])
     lines.append('END:VCALENDAR')
