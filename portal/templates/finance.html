@@ -3,7 +3,7 @@
 <div><dt>Selections</dt><dd>{{ money(finance.selections) }}</dd></div>
 <div><dt>Client Requests</dt><dd>{{ money(finance.requests) }}</dd></div>
 <div class="finance-break"><dt>Adjusted Price</dt><dd>{{ money(finance.adjusted) }}</dd></div>
-<div><dt>Cost to Complete</dt><dd>{{ money(finance.complete) }}</dd></div>
+<div><dt>{{ 'Remaining contract balance' if role=='client' else 'Cost to Complete' }}</dt><dd>{{ money(finance.complete) }}</dd></div>
 <div class="finance-break"><dt>Invoiced</dt><dd>{{ money(finance.invoiced) }}</dd></div>
 <div><dt>Payments</dt><dd>{{ money(finance.payments) }}</dd></div>
 <div class="finance-due"><dt>Amount Due</dt><dd>{{ money(finance.due) }}</dd></div>

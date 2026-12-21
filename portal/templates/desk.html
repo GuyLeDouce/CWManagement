@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% macro record(r) %}<a class="desk-row" href="{{ url_for('detail',pid=project.id,identifier=r.id) }}"><div><small>{{ labels.get(r.kind,r.kind) }} · {{ r.data.get('room') or r.data.get('sheet') or r.data.get('space','')|title }}</small><strong>{{ r.title }}</strong></div><div>{{ r.data.get('due') or r.data.get('start') or '' }} <span class="status">{{ r.status }}</span></div></a>{% endmacro %}
+{% macro assign(kind,selected='') %}<label>Assigned to<select name="assignee"><option value="">Management queue</option>{% for m in members %}<option value="{{ m.id }}" data-role="{{ m.role }}" {{ 'selected' if selected==m.id }} {% if kind and m.role not in rules[kind][1].split()+['owner','operations'] %}disabled{% endif %}>{{ m.name }} · {{ roles[m.role] }}</option>{% endfor %}</select></label>{% endmacro %}
+{% block body %}
+<div class="cw-label">{{ panel.title }} / {{ project.name }}</div>
+<h1>{{ {'requests':'Requests & handoffs','schedule':'Site plan','manual':'Homeowner manual','finance':'Financial inbox','studio':'Rooms & finishes','plans':'Drawing review','team':'Project team','stock':'Stock & production'}.get(tab,'Project activity') }}</h1>
+{% include 'desk_nav.html' %}
+{% if tab=='requests' %}
+<div class="desk-split"><section class="card">
+<div class="card-head"><h2>Work register</h2><input type="search" data-find=".desk-ticket" aria-label="Find requests" placeholder="Filter by name or status"></div>
+{% for i in panel['items'] %}<details id="work-{{ i.id }}" class="desk-ticket" {{ 'open' if loop.first }}>
+<summary>{{ i.title }} · {{ i.state }}</summary><p>{{ i.kind }} · {{ names.get(i.assignee,'Management queue') }} · {{ i.due or 'No due date' }}</p>
+<p class="prose">{{ i.body }}</p>
+{% for h in i.history %}<p><small>{{ h.at[:16]|replace('T',' ') }} · {{ h.by }} · {{ h.state }} · {{ h.assignee }}</small><br>{{ h.note }}</p>{% endfor %}
+{% set edit=manager or g.user.id==i.assignee %}
+{% if i.state!='Complete' or manager %}<form method="post" class="stack">{{ shield() }}
+<input type="hidden" name="intent" value="update"><input type="hidden" name="id" value="{{ i.id }}"><input type="hidden" name="version" value="{{ stamp(i) }}">
+{% if manager %}{{ assign(i.kind,i.assignee) }}{% endif %}
+{% for step in checks.get(i.kind,[]) %}<label class="checkbox"><input type="checkbox" name="check" value="{{ step }}" {{ 'checked' if step in i.checks }} {{ 'disabled' if not edit }}>{{ step }}</label>{% endfor %}
+{% if edit %}<label>Status<select name="state">{% for state in states if manager or state!='Complete' %}<option {{ 'selected' if i.state==state }}>{{ state }}</option>{% endfor %}</select></label>{% else %}<input type="hidden" name="state" value="{{ i.state }}">{% endif %}
+<label>Shared update<textarea name="note" rows="2" {{ 'required' if not edit }}></textarea></label><button class="btn secondary">Record update</button></form>{% endif %}
+</details>{% else %}<p>No requests yet. Create one to track an assignment and its history.</p>{% endfor %}</section>
+<section class="card"><h2>New request</h2><form method="post" class="stack">{{ shield() }}<input type="hidden" name="intent" value="add">
+<label>Type<select name="kind" data-assign>{% for k in types %}<option data-for="{{ rules[k][1] }} owner operations">{{ k }}</option>{% endfor %}</select></label>
+<label>Title<input name="title" required maxlength="180"></label>
+{% if manager %}{{ assign('') }}{% endif %}
+<label>Due date<input type="date" name="due"></label>
+<label>Instructions or details<textarea name="body" rows="5"></textarea></label>
+<small>Shared with management and the assignee. Requests cannot authorize purchases or change contractual commitments.</small><button class="btn">Create request</button>
+</form></section></div>
+{% elif tab=='schedule' %}
+<div class="card-head"><h2>Next 14 days · {{ panel.upcoming|length }} activities</h2><div class="buttons"><a class="btn secondary" href="{{ url_for('project_work',pid=project.id,tab='calendar') }}">Export calendar</a><a class="btn" href="{{ url_for('planning',pid=project.id) }}">Gantt &amp; calendar</a></div></div>
+<section class="card">{% for r in panel.upcoming %}{{ record(r) }}{% else %}No published work in this window.{% endfor %}</section>
+<h2 class="desk-heading">Activity board</h2><div class="desk-grid">
+{% for lane in ['Upcoming','In progress','Blocked','Complete'] %}<section class="card"><h3>{{ lane }}</h3>
+{% for r in panel.tasks %}{% set blockers=panel.tasks|selectattr('id','in',r.data.get('predecessors') or [])|rejectattr('status','equalto','Complete')|list %}
+{% set status='Complete' if r.status=='Complete' else 'Blocked' if blockers else 'In progress' if r.data.get('progress') else 'Upcoming' %}
+{% if status==lane %}{{ record(r) }}{% if blockers and status=='Blocked' %}<small>Waiting for {{ blockers|map(attribute='title')|join(', ') }}</small>{% endif %}{% endif %}{% endfor %}</section>{% endfor %}</div>
+<p>Blockers use visible predecessor tasks. Review materials, inspections and approvals separately.</p>
+{% elif tab=='studio' %}
+<div class="card-head"><h2>Your finish boards</h2><a class="btn" href="{{ url_for('module',pid=project.id,kind='spec',by='room',space='build') }}">All specifications</a></div>
+{% for room,group in panel.choices|groupby('data.room',default='Shared') %}<h3>{{ room or 'General' }}</h3><div class="desk-grid">
+{% for r in group %}<section class="card"><div class="cw-label">{{ r.status }} · {{ r.data.get('due') or 'No deadline' }}</div><h2>{{ r.title }}</h2>
+{% if manager or role=='client' %}<p>Allowance {{ money(r.data.get('allowance',0)) }}</p>
+{% for option in r.data.get('options',[]) %}<div class="desk-option">{% if option.image and option.image in panel.bykind.get('photo',[])|map(attribute='id')|list %}<img alt="{{ option.name }}" src="{{ url_for('download',pid=project.id,identifier=option.image,inline=1) }}">{% endif %}<strong>{{ option.name }}</strong>
+{% if option.price is not none %}<span>{{ money(option.price) }} · {{ money(option.price-r.data.get('allowance',0)) }} vs allowance</span>{% endif %}<p>{{ option.description }}</p></div>{% endfor %}{% endif %}
+<a class="btn secondary" href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">Review options →</a></section>{% endfor %}</div>
+{% else %}<section class="card">Selections will appear here when available.</section>{% endfor %}
+{% elif tab=='manual' %}
+<section class="card"><h2>Care &amp; warranty</h2><p>Product information, maintenance and completed handover records for {{ project.name }}.</p>
+{% for t in panel['items'] if t.kind in ['Home manual','Maintenance reminder','Warranty follow-up'] %}<a class="desk-row" href="{{ url_for('project_work',pid=project.id,_anchor='work-'+t.id) }}"><strong>{{ t.title }}</strong>{{ t.due }} · {{ t.state }}</a><p>{{ t.body }}</p>{% endfor %}
+<a class="btn secondary" href="{{ url_for('form_record',pid=project.id,kind='warranty') }}">New warranty request</a></section>
+<div class="desk-grid">{% for k in ['plan','spec','file','warranty'] %}<section class="card"><h2>{{ labels[k] }}</h2>{% for r in panel.bykind.get(k,[]) if r.status!='Draft' %}{{ record(r) }}{% if k=='spec' and 'choice' in r.data and r.data.get('options') %}{% set pick=r.data.options[r.data.choice] %}<p>{{ pick.name }} · {{ pick.description }}</p>{% endif %}{% else %}<p>Nothing published yet.</p>{% endfor %}</section>{% endfor %}</div>
+{% elif tab=='plans' %}
+<div class="desk-grid">{% for r in panel.bykind.get('plan',[]) %}<section class="card">{{ record(r) }}<p>Revision {{ r.data.get('revision','—') }}</p><a href="{{ url_for('download',pid=project.id,identifier=r.id,inline=1) }}" target="_blank">Open drawing ↗</a></section>{% else %}<section class="card">No current drawings.</section>{% endfor %}</div>
+{% if manager %}<h2 class="desk-heading">Drawing comparison</h2><div class="two-col">{% for side in ['Earlier','Current'] %}<section class="card"><label>{{ side }}<select data-compare><option value="">Choose a drawing</option>{% for r in drawings %}<option value="{{ url_for('compare_drawing',pid=project.id,identifier=r.id) }}">{{ r.title }} · {{ r.data.get('revision','') }} · {{ r.status }}</option>{% endfor %}</select></label><label>Page<input type="number" min="1" value="1" data-page></label><img class="compare" alt="{{ side }} drawing" hidden></section>{% endfor %}</div>{% endif %}
+{% elif tab=='finance' %}
+<div class="desk-split"><section class="card"><h2>Design + Build</h2>{% set combined=finance %}{% include 'finance.html' %}</section>
+<section class="card"><h2>Awaiting reconciliation</h2>{% for r in panel.bykind.invoice if r.status=='Draft' %}{{ record(r) }}{% else %}No draft invoices.{% endfor %}</section></div>
+<div class="desk-grid">{% for k in ['change','bill','po','invoice'] %}<section class="card"><h2>{{ labels[k] }}</h2>{% for r in panel.bykind[k] %}{{ record(r) }}{% else %}No records.{% endfor %}</section>{% endfor %}</div>
+{% elif tab=='stock' %}
+<div class="desk-grid">{% for r in panel.bykind.get('inventory',[]) %}<section class="card">{{ record(r) }}<h2>{{ r.data.quantity }} {{ r.data.unit }}</h2><p>{{ r.data.location }}</p><img width="140" alt="Inventory link" src="{{ url_for('stock_label',pid=project.id,identifier=r.id) }}"><button class="btn secondary" data-print>Print label</button></section>{% else %}<section class="card">Add inventory to see stock levels and storage locations.</section>{% endfor %}</div>
+{% elif tab=='team' %}
+<div class="desk-grid">{% for p in team %}<section class="card"><div class="cw-label">{{ roles[p.role] }}</div><h2>{{ p.name }}</h2><a href="{{ url_for('form_record',pid=project.id,kind='message') }}">Send a project message →</a></section>{% endfor %}</div>
+{% endif %}{% endblock %}

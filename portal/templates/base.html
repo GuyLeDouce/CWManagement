@@ -8,10 +8,10 @@
 <script defer src="{{ url_for('static', filename='portal.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static',filename='workspace.css') }}">
 <script defer src="{{ url_for('static',filename='workspace.js') }}"></script>
-</head>
+<link rel="stylesheet" href="{{ url_for('static',filename='desk.css') }}"><script defer src="{{ url_for('static',filename='desk.js') }}"></script></head>
 {% set role=g.user.role if g.user else 'guest' %}
 {% set allowed=role_tabs(role) if g.user else [] %}
-<body class="cw role-{{ role }} view-{{ request.endpoint }}">
+<body data-local="{{ g.user.id if g.user else '' }}" class="cw role-{{ role }} view-{{ request.endpoint }}">
 {% macro shield() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endmacro %}
 {% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static',filename='icons.svg') }}#{{ name }}"></use></svg>{% endmacro %}
 <header class="topbar">
@@ -31,6 +31,8 @@
 <dialog id="tools" class="cw-drawer"><div class="card-head"><h2>All tools</h2><button data-close aria-label="Close">×</button></div>
 {% if project %}<div class="cw-label">{{ project.name }} · {{ g.space|title }}</div>
 <nav aria-label="Project sections">
+<a class="nav-item" href="{{ url_for('project_work',pid=project.id) }}">{{ icon('todo') }}Requests &amp; handoffs</a>
+{% if role in ['field','shop'] %}<a class="nav-item" href="{{ url_for('crew_clock',pid=project.id) }}">Time clock</a>{% endif %}
 {% if g.space=="design" and g.user.role not in ["field","shop","trade","vendor"] %}<a class="nav-item" href="{{ url_for("design_steps",pid=project.id) }}">{{ icon("schedule") }}Design steps</a>{% endif %}
 {% if g.space=="build" and g.user.role in ["owner","operations","pm","finance"] %}<a class="nav-item" href="{{ url_for("build_stages",pid=project.id) }}">{{ icon("estimate") }}Build stages</a>{% endif %}
 <a class="nav-item {{ 'selected' if request.endpoint == 'project_home' }}" href="{{ url_for('project_home',pid=project.id,space='all') }}">{{ icon('home') }}Overview</a>
@@ -49,7 +51,7 @@
 {% if g.user.role in ['owner','operations','pm','admin'] %}
 <a class="nav-item manage-link" href="{{ url_for('manage_project',pid=project.id) }}">{{ icon('settings') }} Project settings</a>
 {% endif %}
-{% endif %}<div class="nav-group">Workspace</div><nav class="company-tools" aria-label="Company"><a href="{{ url_for('portfolio',list=1) }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a><a href="{{ url_for('operations') }}">Operations</a>
+{% endif %}<div class="nav-group">Workspace</div><button class="btn secondary" data-theme>Switch light / dark</button><nav class="company-tools" aria-label="Company"><a href="{{ url_for('portfolio',list=1) }}" class="{{ 'active' if request.endpoint == 'portfolio' }}">Projects</a><a href="{{ url_for('operations') }}">Operations</a>
 {% if g.user.role in ["owner","operations","pm","finance"] %}<a href="{{ url_for("standards") }}">Standards</a>{% endif %}
 {% if g.user.role in ['owner','operations','finance','admin'] %}
 <a href="{{ url_for('company',kind='lead') }}" class="{{ 'active' if request.endpoint == 'company' and kind == 'lead' }}">Leads</a>

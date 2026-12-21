@@ -16,8 +16,8 @@ def inspect(db,p):
         abort(404)
     pid=p["id"]
     rows=db.all("SELECT * FROM entries WHERE project=? ORDER BY id",(pid,))
-    keys=["directory."+k for k in ("rooms."+pid,"holidays."+pid,"sheet."+pid+".design","sheet."+pid+".build","tm."+pid,"coord."+pid)]
-    settings=db.all("SELECT * FROM settings WHERE key IN (?,?,?,?,?,?) ORDER BY key",keys)
+    keys=["directory."+k for k in ("rooms."+pid,"holidays."+pid,"sheet."+pid+".design","sheet."+pid+".build","tm."+pid,"coord."+pid,"work."+pid)]
+    settings=db.all("SELECT * FROM settings WHERE key IN (?,?,?,?,?,?,?) ORDER BY key",keys)
     return dict(project=p,rows=rows,settings=settings,rooms=len(get(db,pid)["rooms"]),
                 counts=dict(Counter(r["kind"] for r in rows)),stamp=version([p,rows,settings]))
 

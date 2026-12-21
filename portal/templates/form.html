@@ -11,10 +11,21 @@
 <form class="stack" method="post" enctype="multipart/form-data" {% if kind == 'log' and not row %}data-weather-url="{{ url_for('weather',pid=project.id) }}"{% endif %}>
 {% if kind=="log" and options.tasks %}<div class="pair"><label>Build task<select name="task"><option value="">No task</option>{% for id,t in options.tasks.items() %}<option value="{{ id }}" {{ "selected" if row and row.data.task==id }}>{{ t.title }} · {{ t.data.start }}</option>{% endfor %}</select></label><label>Suggested completion (%)<input name="suggestion" type="number" min="0" max="100" step=".01" value="{{ row.data.suggestion if row and row.data.get("suggestion") is not none else "" }}"></label></div>{% endif %}
 {{ shield() }}
+{% if kind in ['message','log','todo','warranty'] %}<details class="recover"><summary>Draft recovery</summary>
+<label class="checkbox"><input type="checkbox" data-draft>Remember the title and description on this device for 24 hours</label>
+<button class="btn secondary" data-restore type="button">Restore saved text</button> <button class="text-button" data-erase type="button">Forget draft</button>
+<small aria-live="polite"></small></details>{% endif %}
 {% if parent %}<input type="hidden" name="parent" value="{{ parent.id }}">{% endif %}
 <label>Title<input name="title" value="{{ row.title if row else '' }}" maxlength="180" required></label>
 <label>{{ 'Specification information' if kind == 'spec' else 'Description' }}<textarea name="body" rows="5">{{ row.body if row else '' }}</textarea></label>
 {% if g.space=='build' and (kind=='proposal' or request.endpoint=='ofc_workspace') %}<label>PDF scope order<select name="order"><option value="category">Construction categories</option><option value="room" {{ 'selected' if (row and row.data.room_order) or request.endpoint=='ofc_workspace' }}>Floor and room</option></select></label>{% endif %}{% if kind=='proposal' %}<div class="notice">Review legacy names, pricing and conditions. Project name and address merge on preview. All other placeholders must be replaced before issue.</div><div class="buttons"><button type="button" class="btn secondary" data-all="estimate_ids">Select all estimate groups</button><button type="button" class="btn secondary" data-all="spec_ids">Select all scope</button></div>{% endif %}
+{% if kind=='proposal' and g.space=='design' %}
+<section class="fee-editor card"><h2>Two-stage design agreement</h2>
+<p>Signing authorizes the visit only. Offer the client the second stage after the visit.</p>
+<div class="pair">{% for key,label in [('fee','1 · In-person site visit'),('continuation','2 · Additional design services')] %}
+<label>{{ label }} ($ before tax)<input type="number" step=".01" min="0" name="{{ key }}" required value="{{ (row.data.get(key,default[key]) if row else default[key])/100 }}"></label>{% endfor %}</div>
+<label class="checkbox"><input type="checkbox" name="waive_visit" value="yes">Waive the site visit fee</label><output aria-live="polite"></output></section>
+{% endif %}
 {% for key,label,mode,choices in fields %}{{ input_field(key,label,mode,choices,row.data.get(key) if row else default.get(key),options) }}{% endfor %}
 {% if kind in ['file','photo','plan'] %}<label>{{ 'Replace upload' if row else 'Upload file' }}<input type="file" name="upload" {{ 'multiple' if not row and kind in ['photo','file'] }} {{ '' if row else 'required' }}></label><small>Maximum file size 25 MB.</small>{% endif %}
 {% if is_management and kind not in ['proposal','change','estimate','bill','inventory','warranty','bid','po'] %}

@@ -31,12 +31,22 @@
 <div class="label-pair"><span>HST</span><strong>{{ money(preview_info.tax) }}</strong></div>
 <div class="label-pair"><span>Including tax</span><strong>{{ money(preview_info.total) }}</strong></div>
 <p>Prepared for {{ preview_info.recipient or 'clients still to be assigned' }}. Review the PDF before issuing.</p>{% endif %}
+{% if row.data.type=='Design Services Proposal' %}
+{% set offer=snap or row.data %}
+{% if offer.continuation is defined %}{% set site=snap.subtotal if snap else offer.fee %}
+<div class="fee-summary"><h3>1 · In-person site visit</h3><strong>{{ money(site) if site else 'Waived' }}</strong> before tax
+<p>Your signature authorizes this visit only.</p><h3>2 · Optional design services</h3>
+<strong>Additional {{ money(offer.continuation) }}</strong> before tax
+<p>After the visit you may proceed, request discussion or decline without further obligation.</p>
+<p>Both stages if accepted · {{ money(site+offer.continuation) }} before tax</p>
+{% if snap %}<p>Additional tax on stage two · {{ money(snap.continuation_tax) }}</p>{% endif %}</div>{% endif %}
+{% if row.status=='Signed' %}<a class="btn" href="{{ url_for('design_steps',pid=project.id) }}">Visit &amp; design decision →</a>{% endif %}{% endif %}
 {% if snap %}
 {% for key,label in [('vision','Project brief'),('sections','Scope and service outline'),('homework','Client actions and documentation'),('conditions','Conditions and exclusions')] if snap.get(key) %}<h3>{{ label }}</h3><div class="prose">{{ snap[key] }}</div>{% endfor %}
 {% if snap.get('drawings') %}<h3>Drawing references</h3>{% for drawing in snap.drawings %}<a class="list-row linked" href="{{ url_for('proposal_drawing',pid=project.id,identifier=row.id,drawing_id=drawing.id) }}"><span>{{ drawing.sheet }} {{ drawing.title }}</span><strong>{{ drawing.revision }}</strong></a>{% endfor %}{% endif %}
 {% if snap.draws %}<h3>Milestone payment schedule</h3>{% for draw in snap.draws %}<div class="label-pair"><span>{{ draw.label }}</span><strong>{{ money(draw.amount) }}</strong></div>{% endfor %}{% endif %}
 {% if snap.specs %}<details class="section-details"><summary>Scope and allowance schedule</summary>{% for spec in snap.specs %}<div class="label-pair"><span>{{ spec.room or '' }} {{ spec.title }}</span><strong>{{ money(spec.allowance) if spec.allowance else 'Included' }}</strong></div><p class="prose">{{ spec.body }}</p>{% endfor %}</details>{% endif %}
-<div class="label-pair"><span>Subtotal</span><strong>{{ money(snap.subtotal) }}</strong></div><div class="label-pair"><span>HST</span><strong>{{ money(snap.tax) }}</strong></div><div class="label-pair"><span>Total including tax</span><strong>{{ money(snap.total) }}</strong></div>
+<div class="label-pair"><span>{{ 'Site visit only' if snap.continuation is defined else 'Subtotal' }}</span><strong>{{ money(snap.subtotal) }}</strong></div><div class="label-pair"><span>HST</span><strong>{{ money(snap.tax) }}</strong></div><div class="label-pair"><span>Total including tax</span><strong>{{ money(snap.total) }}</strong></div>
 <h3>Signatures</h3>{% for signature in row.data.get('signed',[]) %}<div class="label-pair"><span>{{ signature.name }}</span><strong>{{ signature.at[:10] }}</strong></div>{% endfor %}<p class="muted">{{ row.data.get('signed',[])|length }} of {{ snap.signatures }} client signatures recorded</p>
 {% endif %}{% endif %}
 {% if row.kind=='change' and row.data.lines %}<h3>Adjustment breakdown</h3>{% for line in row.data.lines %}<div class="label-pair"><span>{{ line.name }}</span><strong>{{ money(line.total) }}</strong></div>{% endfor %}{% endif %}
@@ -77,7 +87,7 @@
 {% if action == 'choose' %}<label>Selection option<select name="option">{% for option in row.data.options %}<option value="{{ loop.index0 }}">{{ option.name }}</option>{% endfor %}</select></label>{% endif %}
 {% if action=='post' and row.data.po_id %}<label>Variance explanation if over PO<input name="variance"></label>{% endif %}
 {% if action == 'quote' %}{% if row.data.pricing_lines %}<p>Unit rates before tax. Include all charges in the rates.</p>{% for line in row.data.pricing_lines %}<label>{{ line.room }} {{ line.name }} · {{ line.quantity }} {{ line.unit }}<input type="number" min="0" step=".01" name="unit_rate" required></label>{% endfor %}{% else %}<label>Quote before tax<input name="quote_amount" type="number" step=".01" min=".01" required></label>{% endif %}<label>Quote notes<textarea name="quote_notes" rows="3"></textarea></label>{% endif %}
-{% if action == 'sign' %}<label class="checkbox"><input type="checkbox" name="confirm_signature" value="yes" required> I intend to sign this version as {{ g.user.name }}.</label>{% endif %}
+{% if action == 'sign' %}<label class="checkbox"><input type="checkbox" name="confirm_signature" value="yes" required> {% if row.data.type=='Design Services Proposal' %}I authorize only the in-person visit. {% endif %}I intend to sign this version as {{ g.user.name }}.</label>{% endif %}
 <button class="btn {{ 'secondary' if action in ['void','revision','supersede','discard'] else '' }}">{{ caption }}</button></form>{% endfor %}</section>{% endif %}
 {% if row.kind == 'invoice' and row.status != 'Voided' and g.user.role in ['owner','operations','pm','finance'] %}<section class="card"><h2>QuickBooks reconciliation</h2><form method="post" action="{{ url_for('reconcile',pid=project.id,identifier=row.id) }}" class="stack">{{ shield() }}
 <label>Invoice reference<input name="reference" value="{{ row.data.get('reference','') }}" required></label>

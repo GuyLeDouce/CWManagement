@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-<div class="page-head"><h1>Hours · {{ g.space|title }}</h1><button type="button" class="btn secondary" data-export="time">Export CSV</button></div>
+<div class="page-head"><a class="btn" href="{{ url_for('crew_clock',pid=project.id) }}">Time clock</a><h1>Hours · {{ g.space|title }}</h1><button type="button" class="btn secondary" data-export="time">Export CSV</button></div>
 <div class="two-col"><section class="card"><h2>Log work</h2><form method="post" class="stack">{{ shield() }}
 {% if tasks %}<label>Build task<select name="task"><option value="">Unlinked · enter activity below</option>{% for id,t in tasks.items() %}<option value="{{ id }}">{{ t.title }} · {{ t.data.start }}</option>{% endfor %}</select></label>{% endif %}
 <label>Activity (defaults to task name)<input name="title" list="activities"></label><datalist id="activities">{% for title in totals %}<option value="{{ title }}">{% endfor %}</datalist>

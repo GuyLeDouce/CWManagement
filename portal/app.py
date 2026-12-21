@@ -198,6 +198,17 @@ def read_decimal(raw):
     except (InvalidOperation, ValueError):
         raise ValueError("Enter a valid quantity.")
 
+def design_rates(db):
+    return source(db,"design_rates") or {"fee":150000,"continuation":850000}
+
+def stage_amount(value):
+    if not str(value).strip():
+        raise ValueError("Enter both fees. Use zero to waive a fee.")
+    amount=integer_money(value)
+    if amount<0:
+        raise ValueError("Fees cannot be negative.")
+    return amount
+
 def read_fields(db, kind, project, old=None):
     payload = dict(old or {})
     for key, label, mode, options in fields_for(kind)+(lead_fields(db) if kind=="lead" else []):
@@ -226,6 +237,10 @@ def read_fields(db, kind, project, old=None):
         elif mode == "milestone" and value not in {"", *(str(i) for i in range(len(MILESTONES)))}:
             raise ValueError("Choose a valid milestone.")
         payload[key] = value
+    if kind=="proposal" and payload["type"]=="Design Services Proposal":
+        rates=design_rates(db)
+        payload["fee"]=0 if read_text("waive_visit")=="yes" else stage_amount(request.form.get("fee",rates["fee"]/100))
+        payload["continuation"]=stage_amount(request.form.get("continuation",payload.get("continuation",rates["continuation"])/100))
     if kind=="proposal" and "order" in request.form:
         payload["room_order"]=read_text("order")=="room"
     if kind == "proposal" and "space" in request.args and (payload["type"] == "Opinion of Forecasted Costs") != (g.space == "build"):
@@ -334,13 +349,14 @@ def portfolio():
             return redirect(url_for("project_home",pid=projects[0]["id"],space="all"))
         items=list(workspaces.project_rows(db,["todo","proposal","change","spec","photo","bid","po","warranty"]))
         queue=workspaces.priorities(items)
+        briefing=desk.briefing(db,projects)
         covers={}
         for r in items:
             if workspaces.cover([r]):
                 covers.setdefault(r["project"],r)
         leads = entries(db, kind="lead") if g.user["role"] in COMPANY else []
         templates = entries(db, kind="template") if g.user["role"] in COMPANY else []
-    return render_template("portfolio.html", projects=projects, leads=leads, templates=templates, queue=queue, covers=covers, today=now()[:10],
+    return render_template("portfolio.html", projects=projects, leads=leads, templates=templates, briefing=briefing,queue=queue, covers=covers, today=now()[:10],
                            may_create_project=g.user["role"] in COMPANY, phases=PHASES)
 
 def new_project(db, name, address, due, closeout, template=None):
@@ -395,13 +411,15 @@ def project_home(pid):
         rows=[r for r in rows if not (r["parent"] and r["kind"] in {"file","photo"}) or visible(entry(db,r["parent"],pid),g.user)]
         schedule=sorted((r for r in rows if r["kind"]=="schedule" and r["status"] in {"Published","Complete"}
                          and r["data"].get("milestone") in (None,"")),key=lambda r:r["data"].get("start") or "9999")
+        panel=desk.project_data(db,project,rows)
+        design_stage=rooms.get(db,pid).get('design_flow',{}).get('status') if role in MANAGEMENT|{'client'} else None
         actions=workspaces.priorities(rows)
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
         photos = [row for row in rows if row["kind"] == "photo"][:4]
         combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
+    return render_template("home.html", panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
                            stock=[r for r in rows if r["kind"]=="inventory"][:5],partner_records=[r for r in rows if r["kind"] in {"bid","po"}][:8],overview=overview,cover=workspaces.cover(rows),shortcuts=workspaces.shortcuts(pid),
                            today=now()[:10],
                            actions=actions, updates=updates, photos=photos,
@@ -732,7 +750,7 @@ def form_record(pid, kind=None, identifier=None):
                         store_asset(db,other,extra,kind)
                 flash("Saved.", "success")
                 return redirect(url_for("detail", pid=pid, identifier=identifier))
-            default = {"fee": 150000, "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
+            default = {**design_rates(db), "tax": 1300, "signatures": 1, "sections": DESIGN_OUTLINE} if kind == "proposal" else {}
             if kind == "proposal" and g.space == "build":
                 default.update(tax=(source(db,f"sheet.{pid}.{g.space}") or {}).get("tax",1300),type="Opinion of Forecasted Costs", sections="Scope and allowances\nExclusions\nMilestone payments", fee=0)
             if kind == "change":
@@ -764,6 +782,8 @@ def form_record(pid, kind=None, identifier=None):
             ofc = form_data["template_type"] == "Construction OFC"
             default.update(sections=form_data.get("categories", ""), homework=form_data.get("tasks", ""),
                            conditions=selected_template["body"], type="Opinion of Forecasted Costs" if ofc else "Design Services Proposal")
+        if kind=="proposal" and g.space=="design":
+            default.update(design_rates(db))
     if role == "client" and kind == "todo":
         members = [member for member in members if member["id"] == g.user["id"] or member["role"] in MANAGEMENT]
     if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
@@ -773,7 +793,7 @@ def form_record(pid, kind=None, identifier=None):
         form_fields=[f for f in form_fields if f[0] not in {"lines","allowance"}]
     if kind == "proposal":
         form_fields = [(key,label,mode,[v for v in choices if (v == "Opinion of Forecasted Costs") == (g.space == "build")] if key == "type" else choices)
-                       for key,label,mode,choices in form_fields if key != "fee" or g.space == "design"]
+                       for key,label,mode,choices in form_fields if key != "fee"]
     if g.space == "design":
         form_fields = [f for f in form_fields if f[0] != "milestone"]
     return render_template("form.html", project=project, row=row, kind=kind, fields=form_fields,
@@ -853,6 +873,10 @@ def issue_proposal(db, project, row, preview=False):
     if not preview and not 1 <= data["signatures"] <= eligible:
         raise ValueError("Assign enough client accounts for the required signatures before issuing.")
     proposal_rows = entries(db, project["id"], "proposal")
+    if not preview and data["type"]=="Design Services Proposal":
+        if any(p["id"]!=row["id"] and p["id"]!=data.get("replaces") and p["status"] in {"Signed","Issued"}
+               and p["data"].get("type")==data["type"] for p in proposal_rows):
+            raise ValueError("Revise the active design proposal instead of issuing a second agreement.")
     if not preview and is_ofc and any(r["status"] in {"Issued", "Acknowledged"} and
                       r["data"].get("type") == data["type"] and r["id"] != row["id"]
                       for r in proposal_rows):
@@ -913,6 +937,10 @@ def issue_proposal(db, project, row, preview=False):
     if is_ofc and sum(item["allowance"] for item in specs) > subtotal:
         raise ValueError("The allowances included in scope exceed the OFC subtotal.")
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
+    if data["type"]=="Design Services Proposal":
+        additional=data.get("continuation",design_rates(db)["continuation"])
+        snapshot.update(continuation=additional,continuation_tax=prorate(additional,data["tax"]))
+        snapshot["sections"]=(snapshot.get("sections") or "").replace(" · $8,500 before tax, payable", ", payable")
     for field in ("vision","sections","homework","conditions"):
         snapshot[field]=(snapshot.get(field) or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
     if not preview and not is_ofc and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
@@ -1024,6 +1052,12 @@ def sign_proposal(db, project, row):
         prior=entry(db,row["data"]["replaces"],project["id"])
         if prior["status"]!="Signed" or prior["data"]["type"]!=snapshot["type"]:
             raise ValueError("This revision no longer matches the active signed version.")
+        if snapshot["type"]=="Design Services Proposal":
+            original=prior["data"]["snapshot"]
+            if (original["subtotal"],original["tax_rate"])!=(snapshot["subtotal"],snapshot["tax_rate"]):
+                raise ValueError("The signed visit has an existing commitment. Use a separate adjustment.")
+            if rooms.get(db,project["id"]).get("design_flow",{}).get("status") in ("Proceed","Pending","Decline") and original.get("continuation")!=snapshot.get("continuation"):
+                raise ValueError("The second stage is already issued or decided.")
         update(db,prior,status="Replaced")
     row["data"]["accepted_at"] = now()
     if snapshot["type"]=="Design Services Proposal" and snapshot["total"]>0 and not row["data"].get("replaces"):
@@ -1320,6 +1354,10 @@ def company(kind):
                     invitation = manage_accounts(db, intent)
                 if kind == "settings":
                     require_role({"owner", "operations"})
+                    if intent=="design_rates":
+                        records.save(db,"design_rates",{k:stage_amount(read_text(k)) for k in ("fee","continuation")})
+                        flash("Design defaults updated for new proposals.","success")
+                        return redirect(url_for("company",kind=kind))
                     allowed = [r for r in request.form.getlist("construction_roles") if r in MANAGEMENT]
                     if not allowed:
                         raise ValueError("Select at least one management role.")
@@ -1334,6 +1372,7 @@ def company(kind):
                     lead["status"]={"Closed":"Lost","Qualified":"Contacted","Consultation booked":"Contacted"}.get(lead["status"],lead["status"])
             accounts = db.all("SELECT id,name,email,role,disabled FROM users ORDER BY name") if kind == "people" else []
             settings = settings_values(db)
+            settings["rates"]=design_rates(db)
             report = []
             if kind == "report":
                 projects = db.all("SELECT * FROM projects ORDER BY name") if g.user["role"] in {"owner", "operations"} else db.all(
@@ -1343,7 +1382,7 @@ def company(kind):
                     financial = finance_view(db, pid, "all")[1] if g.user["role"] in FINANCE else None
                     selections = [r for r in entries(db, pid, "spec", space="all") if r["data"].get("type") == "Selection"]
                     completed = sum(r["status"] in {"Selected", "Released"} for r in selections)
-                    schedule = entries(db, pid, "schedule", space="all")
+                    schedule = [r for r in entries(db,pid,"schedule",space="all") if r["data"].get("milestone") in ("",None) and r["status"] in ("Published","Complete")]
                     progress = sum(r["status"] == "Complete" for r in schedule)
                     report.append((project, financial, completed, len(selections), progress, len(schedule)))
     except ValueError as error:
@@ -2986,7 +3025,9 @@ def design_steps(pid):
             return bool(i and i['status']=='Reconciled' and i['data']['posted_total']==i['data']['total']
                 and i['data'].get('payments',0)+i['data'].get('qb_credit',0)>=i['data']['total'])
         released=bool(proposal and (not proposal['data']['snapshot']['total'] or paid(visit) or flow.get('override')))
-        ready=paid(design)
+        quote=proposal["data"]["snapshot"] if proposal else {}
+        quoted=quote.get("continuation",design_rates(db)["continuation"])
+        ready=paid(design) or (flow.get("status")=="Proceed" and flow.get("fee")==0)
         phase='meeting' if ready else 'visit' if released and not flow.get('completed') else ''
         version=records.version([flow,proposal,visit,design,primary])
         if writing:
@@ -3018,8 +3059,10 @@ def design_steps(pid):
                     tax=integer_money(read_text('tax'))
                     hourly=integer_money(read_text('hourly'))
                     included=workflow.count(read_text('included'),100)
-                    if fee<=0 or hourly<0 or not 0<=tax<=10000:raise ValueError
+                    if fee<0 or hourly<0 or not 0<=tax<=10000:raise ValueError
                 except ValueError:abort(400,'Check pricing and revision count.')
+                if "continuation" in quote and (fee!=quoted or tax!=quote["tax_rate"]):
+                    abort(400,"Fees must match the signed offer. Revise the proposal before changing the quote.")
                 if action=='publish' and (not active or not read_text('scope')):abort(400,'Choose the primary client and enter a scope.')
                 flow.update(fee=fee,tax=tax,hourly=hourly,included=included,scope=read_text('scope'),
                     timeline=read_text('timeline'),summary=read_text('summary'),terms=read_text('terms'),
@@ -3027,7 +3070,9 @@ def design_steps(pid):
             elif action in ('Proceed','Discussion','Decline') and decision and flow.get('status')=='Pending':
                 flow['status']=action
                 flow['response']=read_text('response')
-                if action=='Proceed':
+                flow['decision_at']=now()
+                flow['decision_by']=primary
+                if action=='Proceed' and flow['fee']:
                     flow['invoice']=design_invoice(db,pid,'Preliminary design',flow['fee'],prorate(flow['fee'],flow['tax']),
                         preliminary=True,authorized_by=primary,authorized_at=now())
             elif action=='brief' and staff and ready:
@@ -3039,7 +3084,7 @@ def design_steps(pid):
             return redirect(url_for('design_steps',pid=pid))
         return render_template('design_steps.html',project=project,flow=flow,primary=primary,decision=decision,
                 clients=clients,staff=staff,proposal=proposal,visit=visit,design=design,released=released,ready=ready,
-                version=version,phase=phase,at=now()[:16],tax_due=prorate(flow.get('fee',850000),flow.get('tax',1300)))
+                version=version,phase=phase,quote=quote,quoted=quoted,at=now()[:16],tax_due=prorate(flow.get('fee',quoted),flow.get('tax',1300)))
 
 from . import build_rules as rules, allowances
 
@@ -3125,3 +3170,182 @@ def coordinate(pid):
             tasks=[r for r in rows if (r['status']=='Published' or r['id'] in logs.get(request.args.get('edit'),{}).get('data',{}).get('affected',[])) and visible(r,g.user)],today=now()[:10],
             partner=g.user['role'] in PARTNERS,logs=logs,edit=logs.get(request.args.get('edit'),{}).get('data',{}),
             prefs=coordination.preferences(cfg,g.user['id']))
+
+# Staff and client workspaces remain separate from contractual approval endpoints.
+from . import desk
+
+@app.route('/p/<pid>/work',methods=['GET','POST'])
+def project_work(pid):
+    user=g.user
+    role=user['role']
+    manager=role in MANAGEMENT
+    writing=request.method=='POST'
+    with database(write=writing) as db:
+        project=project_access(db,pid)
+        if writing:
+            db.lock(pid)
+        members=people(db,pid)
+        names={p['id']:p['name'] for p in members}
+        key='work.'+pid
+        if writing:
+            items=source(db,key) or []
+            intent=read_text('intent')
+            if intent=='add':
+                kind=read_text('kind')
+                if kind not in desk.types_for(role):abort(403)
+                assigned=read_text('assignee')
+                if assigned and (not manager or not any(p['id']==assigned and p['role'] in desk.KINDS[kind][1].split()+['owner','operations'] for p in members)):
+                    abort(403)
+                try:
+                    due=read_text('due')
+                    if due:date.fromisoformat(due)
+                    title=read_title()
+                except ValueError:abort(400,'Enter a title and valid date.')
+                item=dict(id=uid(),kind=kind,title=title,due=due,author=user['id'],assignee=assigned,
+                    body=read_text('body',3500),state='Open',history=[],checks=[])
+                items.insert(0,item)
+            elif intent=='update':
+                item=next((i for i in items if i['id']==read_text('id')),None)
+                if not item or not desk.may_see(item,user):abort(404)
+                if records.version(item)!=read_text('version'):abort(409,'This request changed. Refresh and try again.')
+                state=read_text('state')
+                if state not in desk.STATES:abort(400)
+                if not manager and user['id']!=item['assignee'] and state!=item['state']:abort(403)
+                if state=='Complete' and not manager:abort(403)
+                checks=desk.CHECKS.get(item['kind'],[])
+                if manager or user['id']==item['assignee']:
+                    item['checks']=[s for s in checks if s in request.form.getlist('check')]
+                    if state=='Complete' and len(item['checks'])!=len(checks):abort(400,'Finish the checklist first.')
+                if manager and 'assignee' in request.form:
+                    target=read_text('assignee')
+                    if target and not any(p['id']==target and p['role'] in desk.KINDS[item['kind']][1].split()+['owner','operations'] for p in members):abort(403)
+                    item['assignee']=target
+                item['state']=state
+            else:abort(400)
+            item['history'].append(dict(at=now(),by=user['name'],state=item['state'],note=read_text('note',1500),
+                assignee=names.get(item['assignee'],'Cedar Winds'),checks=list(item['checks'])))
+            records.save(db,key,items)
+            return redirect(url_for('project_work',pid=pid,tab='requests',_anchor='work-'+item['id']))
+        rows=[r for r in entries(db,pid,space="all") if visible(r,user) and
+              (not r['parent'] or r['kind'] not in ('file','photo') or visible(entry(db,r['parent'],pid),user))]
+        panel=desk.project_data(db,project,rows)
+        tab=request.args.get('tab','requests')
+        if tab=='calendar':
+            return desk.calendar(panel,project)
+        required={'plans':'plan','studio':'spec','stock':'inventory','finance':'estimate','manual':'warranty'}
+        if tab in required and required[tab] not in tabs(role):abort(403)
+        if tab=='studio' and role not in MANAGEMENT|{'client'}:abort(403)
+        if tab=='manual' and role not in MANAGEMENT|{'client'}:abort(403)
+        if tab=='finance' and role not in FINANCE:abort(403)
+        team=[p for p in members if p['role'] in MANAGEMENT]
+        return render_template('desk.html',project=project,tab=tab,panel=panel,manager=manager,
+            drawings=[r for r in rows if r["kind"]=="plan"] if manager else [],members=members if manager else [],team=team,types=desk.types_for(role),rules=desk.KINDS,
+            states=desk.STATES,checks=desk.CHECKS,names=names,stamp=records.version,today=now()[:10],
+            finance=finance_view(db,pid,'all')[1] if role in FINANCE else None)
+
+@app.route('/p/<pid>/clock',methods=['GET','POST'])
+def crew_clock(pid):
+    from datetime import datetime
+    require_role(MANAGEMENT|CREW)
+    with database(write=request.method=='POST') as db:
+        project=project_access(db,pid)
+        user=g.user['id']
+        key='clock.'+user
+        if request.method=='POST':
+            db.run('UPDATE users SET name=name WHERE id=?',(user,))
+        timer=source(db,key) or {}
+        if timer and timer['pid']!=pid:
+            abort(409,'Finish your open shift in its original project first.')
+        if request.method=='POST':
+            if read_text('version')!=records.version(timer):abort(409)
+            if read_text('intent')=='start' and not timer:
+                if not read_text('title'):abort(400)
+                records.save(db,key,dict(pid=pid,start=now(),title=read_title(),space=g.space))
+            elif read_text('intent')=='stop' and timer:
+                finish=now()
+                try:
+                    pause=int(read_text('break') or '0')
+                    duration=(datetime.fromisoformat(finish)-datetime.fromisoformat(timer['start'])).total_seconds()-pause*60
+                    amount=round(duration/36)
+                except ValueError:abort(400)
+                total=sum(r['data']['hours'] for r in entries(db,pid,'time',space='all') if r['author']==user and r['status']!='Returned' and r['data']['day']==timer['start'][:10])
+                if pause<0 or amount<=0 or total+amount>2400 or finish[:10]!=timer['start'][:10]:
+                    abort(400,'Check breaks or use manual hours for a shift crossing midnight. No hours submitted.')
+                insert(db,pid,'time',timer['title'],user,status='Submitted',body=read_text('body'),
+                    data=dict(task='',floor='',room='',person=g.user['name'],day=timer['start'][:10],hours=amount,
+                              space=timer['space'],start=timer['start'],end=finish,break_minutes=pause))
+                records.save(db,key,{})
+                return redirect(url_for('hours',pid=pid,space=timer['space']))
+            elif read_text('intent')=='cancel' and timer and read_text('confirm')=='yes':
+                records.save(db,key,{})
+            else:abort(400)
+            return redirect(url_for('crew_clock',pid=pid))
+        return render_template('clock.html',project=project,timer=timer,version=records.version(timer))
+
+@app.get('/p/<pid>/drawing/<identifier>/compare')
+def compare_drawing(pid,identifier):
+    require_role(MANAGEMENT)
+    with database() as db:
+        project_access(db,pid)
+        if allowed_entry(db,pid,identifier)['kind']!='plan':abort(404)
+        asset=db.one('SELECT content FROM assets WHERE id=?',(identifier,))
+        if not asset:abort(404)
+    try:
+        _,image=tracing.raster(bytes(asset['content']),request.args.get('page',1,type=int))
+    except ValueError as e:abort(400,str(e))
+    return send_file(io.BytesIO(image),mimetype="image/jpeg")
+
+@app.get('/p/<pid>/stock/<identifier>/label')
+def stock_label(pid,identifier):
+    from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
+    from PIL import Image,ImageDraw
+    with database() as db:
+        project_access(db,pid)
+        if allowed_entry(db,pid,identifier)['kind']!='inventory':abort(404)
+    qr=QRCode(None,QRErrorCorrectLevel.M)
+    qr.addData(url_for('detail',pid=pid,identifier=identifier,_external=True))
+    qr.make()
+    size=qr.getModuleCount()
+    image=Image.new('1',((size+8)*6,)*2,1)
+    draw=ImageDraw.Draw(image)
+    for y in range(size):
+        for x in range(size):
+            if qr.isDark(y,x):
+                draw.rectangle(((x+4)*6,(y+4)*6,(x+5)*6-1,(y+5)*6-1),fill=0)
+    buf=io.BytesIO()
+    image.save(buf,'PNG')
+    buf.seek(0)
+    return send_file(buf,mimetype='image/png')
+
+@app.get('/portfolio/plan')
+def resource_plan():
+    require_role(MANAGEMENT)
+    g.space='build'
+    start=date.fromisoformat(now()[:10])
+    try:start=date.fromisoformat(request.args.get('from',str(start)))
+    except ValueError:abort(400)
+    if not 1900<=start.year<=2200:abort(400)
+    days=[start+timedelta(days=i) for i in range(14)]
+    calendar,forecast=[],[]
+    loads=defaultdict(int)
+    with database() as db:
+        for p in workspaces.projects_for(db):
+            people_by_id={r['id']:r['name'] for r in people(db,p['id'])}
+            for r in entries(db,p['id'],'schedule',space='all'):
+                d=r['data']
+                if not d.get('start') or r['status']!='Published' or d.get('milestone') not in ('',None):continue
+                span=[day for day in days if d['start']<=str(day)<=(d.get('finish') or d['start'])]
+                if not span:continue
+                for day in span:
+                    if r['partner']:loads[r['partner'],day]+=1
+                calendar.append((p,r,people_by_id.get(r['partner'],'Unassigned'),span))
+            if g.user['role'] in FINANCE:
+                baseline,totals=finance_view(db,p['id'],'build')
+                budget=budget_totals(db,p['id'])
+                projected=sum(max(b['original']+b['changes'],b['actual']+b['open']) for _,b in budget)
+                revenue=None
+                if baseline:
+                    revenue=baseline['data']['snapshot']['subtotal']+sum(r['data'].get('estimate_amount',0) for r in entries(db,p['id'],'change') if r['status']=='Accepted')
+                forecast.append((p,totals,projected,revenue))
+    return render_template('resource_plan.html',start=start,days=days,calendar=calendar,loads=loads,
+                            forecast=forecast,before=start-timedelta(days=14),after=start+timedelta(days=14))

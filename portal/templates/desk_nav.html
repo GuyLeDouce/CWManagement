@@ -1,0 +1,6 @@
+<nav class="desk-nav" aria-label="Workspace tools">
+{% for key,title,permission in [('requests','Requests',''),('schedule','Activity board','schedule'),('studio','Finish boards','spec'),('plans','Drawings','plan'),('finance','Financial inbox','estimate'),('stock','Stock','inventory'),('manual','Home manual','warranty'),('team','Team','')] %}
+{% if (not permission or permission in allowed) and (key!='studio' or is_management or role=='client') %}
+<a class="{{ 'chosen' if tab==key }}" href="{{ url_for('project_work',pid=project.id,tab=key) }}">{{ title }}</a>{% endif %}{% endfor %}
+{% if role in ['field','shop'] %}<a class="chosen" href="{{ url_for('crew_clock',pid=project.id) }}">Time clock</a>{% endif %}
+</nav>

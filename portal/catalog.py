@@ -131,9 +131,9 @@ FIELDS = {
 }
 
 DESIGN_OUTLINE = """01 Signing authorizes the site visit only. Preliminary design requires separate approval.
-02 Site visit and information gathering
-03 Preliminary design and budget presentation · $8,500 before tax, payable in full after separate approval and before design starts.
+02 In-person site visit and information gathering
+03 Preliminary design and budget presentation, payable in full after separate approval and before design starts.
 04 Design review and budget impact
-05 Two additional design revisions included. Further revisions require advance approval of estimated hours at $250 per hour.
+05 Up to three design revisions included. Extra work requires separate approval.
 06 Final design presentation and sign-off
 07 Construction OFC preparation and review"""

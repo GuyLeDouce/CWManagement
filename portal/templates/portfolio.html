@@ -1,8 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="page-head cw-intro"><div><div class="cw-label">{{ roles[role] }} &nbsp; / &nbsp; {{ today }}</div>
-<h1>{{ 'My work' if is_management else 'My projects' }}</h1></div>
+<h1>{{ briefing.title }}</h1></div>
 {% if may_create_project %}<button class="btn" data-show="create">{{ icon('plus') }} New project</button>{% endif %}</div>
+<div class="desk-nav">{% if is_management %}<a href="{{ url_for('resource_plan') }}">Resource plan →</a>{% endif %}{% for k in briefing.tools %}<a href="{{ url_for('company',kind=k) }}">{{ labels[k] }}</a>{% endfor %}<a href="{{ url_for('operations',period='unread') }}">Unread messages</a><a href="{{ url_for('operations',period='review') }}">Review queue</a></div>
+<div class="desk-stats"><div><small>Projects</small><strong>{{ projects|length }}</strong></div><div><small>Past due</small><strong>{{ briefing.overdue }}</strong></div><div><small>Open requests</small><strong>{{ briefing.requests }}</strong></div>
+{% if role in ['owner','pm','finance','operations'] %}<div><small>Outstanding invoices</small><strong>{{ money(briefing.due) }}</strong></div><div><small>Remaining balance</small><strong>{{ money(briefing.remaining) }}</strong></div>{% endif %}</div>
+<details class="card rollup"><summary>Project status · {{ briefing.subtitle }}</summary>{% for m in briefing.metrics %}<a class="desk-row" href="{{ url_for('project_work',pid=m.project.id) }}"><strong>{{ m.project.name }}</strong><span>{{ m.project.phase }} · {{ m.late }} overdue · {{ m['items']|length }} open requests</span></a>{% endfor %}</details>
+{% if briefing.requests %}<details class="card rollup"><summary>Request inbox · {{ briefing.requests }}</summary>
+{% for m in briefing.metrics %}{% for item in m['items'] %}<a class="desk-row" href="{{ url_for('project_work',pid=m.project.id,_anchor='work-'+item.id) }}"><span>{{ m.project.name }} / {{ item.title }}</span><span>{{ item.state }} · {{ item.due }}</span></a>{% endfor %}{% endfor %}</details>{% endif %}
 <div class="cw-board"><section class="cw-feature"><div class="cw-label">Across {{ projects|length }} projects</div>
 <h2>{{ queue|length }} {{ 'item' if queue|length==1 else 'items' }} to review</h2>
 <a href="{{ url_for('operations',period='mine') }}">Assigned to me {{ icon('right') }}</a>

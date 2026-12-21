@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block body %}
+<section class="card form-card"><div class="cw-label">{{ project.name }} · {{ g.space|title }}</div>
+<h1>{{ timer.title if timer else 'Start a shift' }}</h1>
+<form class="stack" method="post">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+{% if timer %}<p>Clocked in {{ timer.start[:16]|replace('T',' ') }} ET · {{ timer.space|title }}</p>
+<label>Unpaid breaks in minutes<input name="break" type="number" min="0" value="0"></label><label>Notes<textarea name="body"></textarea></label>
+<button class="btn" name="intent" value="stop">Clock out &amp; submit hours</button>
+<details><summary>Correct a missed punch</summary><p>Cancel the timer and enter hours manually, split by day if needed.</p><label><input type="checkbox" name="confirm" value="yes">Discard this timer without submitting hours</label><button class="btn secondary" name="intent" value="cancel">Cancel timer</button></details>
+{% else %}<label>Activity<input name="title" required maxlength="180"></label><button name="intent" value="start" class="btn">Clock in</button>{% endif %}
+<a href="{{ url_for('hours',pid=project.id) }}">Timesheet &amp; manual hours →</a></form></section>{% endblock %}

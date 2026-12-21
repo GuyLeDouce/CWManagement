@@ -88,7 +88,17 @@ def proposal_pdf(row, project):
         table([(item["label"], money(item["amount"])) for item in snapshot["draws"]])
         paragraph("Cedar Winds may release confirmed selections once any related Client Request is accepted. "
                   "Approved extras are billed at month-end. Under-allowance credits are applied to the next milestone draw.")
-    paragraph("Financial summary", "Heading2")
+    if "continuation" in snapshot:
+        extra=snapshot["continuation"]
+        paragraph("Two-stage design proposal", "Heading2")
+        paragraph("Signing authorizes only the in-person site visit. After the visit, you can approve design, request discussion or decline without further obligation.")
+        table([("1. In-person visit before tax",money(snapshot["subtotal"]) if snapshot["subtotal"] else "Waived"),
+               ("2. Optional additional design before tax",money(extra)),
+               ("Additional design including tax",money(extra+snapshot["continuation_tax"])),
+               ("Both stages if accepted, before tax",money(snapshot["subtotal"]+extra))])
+        paragraph("Site visit commitment only", "Heading2")
+    else:
+        paragraph("Financial summary", "Heading2")
     table([("Subtotal", money(snapshot["subtotal"])), ("HST", money(snapshot["tax"])),
            ("Total including tax", money(snapshot["total"]))])
     paragraph("Signatures", "Heading2")

@@ -11,6 +11,9 @@
 <h1>{{ project.name }}</h1>{% if project.address %}<p>{{ icon('pin') }} {{ project.address }}</p>{% endif %}</div>
 {% if not onsite %}<a class="cw-progress" href="{{ url_for('module',pid=project.id,kind='schedule') }}"><strong>{{ complete }} of {{ schedule|length }}</strong> tasks complete <progress max="{{ schedule|length or 1 }}" value="{{ complete }}"></progress>Project schedule →</a>{% endif %}</section>
 {% if role=='client' and actions %}<a class="cw-decision" href="{{ url_for('detail',pid=project.id,identifier=actions[0].id) }}"><div><div class="cw-label">For your review {% if actions[0].data.due %} · Due {{ actions[0].data.due }}{% endif %}</div><h2>{{ actions[0].title }}</h2></div><span class="btn">Review →</span></a>{% endif %}
+{% if (is_management or role=='client') and (project.phase=='Design' or g.space=='design' or design_stage in ['Pending','Discussion']) %}<a class="visit-link" href="{{ url_for('design_steps',pid=project.id,space='design') }}"><span><strong>Design services</strong> · In-person visit first</span><span>{{ {'Pending':'Review optional design','Proceed':'Design authorized','Discussion':'Discussion requested','Decline':'Additional design declined'}.get(design_stage,'Visit & next steps') }} →</span></a>{% endif %}
+{% if role=='client' %}<ol class="journey">{% for phase in ['Design','Pre-construction','Construction','Handover','Warranty','Complete'] %}<li class="{{ 'now' if project.phase==phase }}">{{ phase }}</li>{% endfor %}</ol>{% endif %}
+{% if role in ['field','shop'] %}<a class="btn punch" href="{{ url_for('crew_clock',pid=project.id) }}">Clock in / out →</a>{% endif %}
 <nav class="cw-actions">{% for ic,text,href in shortcuts %}<a href="{{ href }}">{{ icon(ic) }}{{ text }}</a>{% endfor %}</nav>
 {% if combined and not overview %}<details class="card rollup"><summary>Design + Build · Combined finances</summary>
 {% with finance=combined %}{% include 'finance.html' %}{% endwith %}</details>{% endif %}
@@ -18,7 +21,15 @@
 {% if may_authorize and not project.construction_authorized and project.phase == 'Pre-construction' %}
 <section class="notice action-notice"><span>The OFC has been acknowledged. Confirm when construction is authorized.</span><form method="post" action="{{ url_for('authorize',pid=project.id) }}">{{ shield() }}<button class="btn">Authorize construction</button></form></section>
 {% endif %}
+<div class="desk-head"><h2>{{ panel.title }}</h2><button type="button" class="text-button" data-arrange>Customize dashboard</button></div>
+{% include 'desk_nav.html' %}
+<div class="desk-stats">{% for label,value in panel.counts %}<div><small>{{ label }}</small><strong>{{ value }}</strong></div>{% endfor %}</div>
 <div class="dashboard-grid cw-dashboard">
+{% if is_management %}<section class="card"><div class="card-head"><h2>{{ panel.sub }}</h2></div>
+{% for label,link,count in panel.links %}<a class="desk-row" href="{{ link }}">{{ label }}<strong>{{ count }} →</strong></a>{% endfor %}</section>{% endif %}
+<section class="card"><div class="card-head"><h2>{{ 'My requests' if role=='client' else 'Requests & handoffs' }}</h2><a href="{{ url_for('project_work',pid=project.id) }}">Open register →</a></div>
+{% for t in panel.pending[:5] %}<a class="desk-row" href="{{ url_for('project_work',pid=project.id,_anchor='work-'+t.id) }}"><strong>{{ t.title }}</strong><span>{{ t.state }} · {{ t.due }}</span></a>{% else %}<p>No requests awaiting action.</p>{% endfor %}</section>
+{% if role in ['finance','architecture','interior','pm','admin','trade','vendor','field','shop'] %}<section class="card"><h2>{{ panel.title }} · Next up</h2>{% for r in panel.focus %}{{ linked(r) }}{% else %}Nothing pending.{% endfor %}</section>{% endif %}
 {% if role=='shop' %}<section class="card"><div class="card-head"><h2>Stock on hand</h2><a href="{{ url_for('module',pid=project.id,kind='inventory') }}">Inventory →</a></div>{% for row in stock %}{{ linked(row) }}{% else %}No stock recorded yet.{% endfor %}</section>{% endif %}
 {% if role in ['vendor','trade'] %}<section class="card"><h2>Purchasing</h2>{% for r in partner_records %}{{ linked(r) }}{% else %}No bids or purchase orders yet.{% endfor %}</section>{% endif %}
 {% if role!='client' or actions|length>1 %}<section class="card"><div class="card-head"><h2>{{ 'Other decisions'  if role=='client' else 'Needs attention' }} · {{ actions|length - (1 if role=="client" else 0) }}</h2><a href="{{ url_for('operations') }}">All projects</a></div>{% for row in (actions[1:12] if role=='client' else actions[:12]) %}{{ linked(row) }}{% else %}<p class="muted">No open decisions or actions to review.</p>{% endfor %}</section>{% endif %}

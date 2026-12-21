@@ -23,6 +23,103 @@ from portal.domain import entries, finance_view, now, uid
 app.config["TESTING"] = True
 
 class PortalWorkflow(unittest.TestCase):
+    def test_stage_decisions_and_fees(self):
+        import re
+        from portal.domain import entry
+        owner,path,pid,users=self.build_trial('staged')
+        client=self.login('stagedclient@example.test')
+        self.post(owner,'/company/settings',dict(intent='design_rates',fee='1800',continuation='9123.45'))
+        try:
+            form=path+'/t/proposal/new?space=design'
+            page=owner.get(form).text
+            self.assertIn('9123.45',page)
+            self.assertIn('1800.0',page)
+            row=self.post(owner,form,dict(title='Services',type='Design Services Proposal',fee='1800',waive_visit='yes',continuation='9200',tax='13',signatures='1')).location.split('?')[0]
+            rid=row.split('/')[-1]
+            self.act(owner,pid,rid,'issue')
+            self.assertIn('$9,200.00',client.get(row).text)
+            self.assertEqual(client.get(row+'/download').mimetype,'application/pdf')
+            self.act(client,pid,rid,'sign',confirm_signature='yes')
+            def figures():
+                with database() as db:
+                    return finance_view(db,pid,'design')[1]['ofc'],len(entries(db,pid,'invoice',space='design'))
+            self.assertEqual(figures(),(0,0))
+            url=path+'/design-steps'
+            def step(c,action,expected=302,**values):
+                version=re.search('data-version="(.*?)"',c.get(url).text)[1]
+                return self.post(c,url,dict(action=action,version=version,**values),expected)
+            step(client,'Proceed',403)
+            step(owner,'complete',notes='Internal only')
+            terms=dict(tax='13',hourly='250',included='3',scope='Design package')
+            step(owner,'publish',400,fee='9999',**terms)
+            step(owner,'publish',fee='9200',**terms)
+            step(client,'Discussion',response='Call first')
+            self.assertEqual(figures(),(0,0))
+            step(owner,'publish',fee='9200',**terms)
+            step(client,'Proceed')
+            step(client,'Proceed',403)
+            self.assertEqual(figures(),(1039600,1))
+        finally:
+            self.post(owner,'/company/settings',dict(intent='design_rates',fee='1500',continuation='8500'))
+
+    def test_decline_keeps_visit_only(self):
+        import re
+        owner,path,pid,users=self.build_trial('declinetwo')
+        client=self.login('declinetwoclient@example.test')
+        rid=self.post(owner,path+'/t/proposal/new?space=design',dict(title='Two stages',type='Design Services Proposal',fee='1200',continuation='7900',tax='13',signatures='1')).location.split('?')[0].split('/')[-1]
+        self.act(owner,pid,rid,'issue')
+        self.act(client,pid,rid,'sign',confirm_signature='yes')
+        url=path+'/design-steps'
+        for c,action,values in [(owner,'override',dict(reason='Approved exception')),(owner,'complete',dict(notes='Visit done')),(owner,'publish',dict(fee='7900',tax='13',hourly='250',included='3',scope='Concept')),(client,'Decline',dict(response='Stop here'))]:
+            version=re.search('data-version="(.*?)"',c.get(url).text)[1]
+            self.post(c,url,dict(action=action,version=version,**values))
+        with database() as db:
+            self.assertEqual([r['data']['total'] for r in entries(db,pid,'invoice',space='design')],[135600])
+        self.assertIn('Stop here',owner.get(url).text)
+        self.assertIn('$1,356.00',client.get(path+'?space=design').text)
+
+    def test_work_register(self):
+        from portal import records
+        from portal.source_data import source
+        c,path,pid,u=self.build_trial('workshop')
+        client=self.login('workshopclient@example.test')
+        trade=self.login('workshoptrade@example.test')
+        url=path+'/work'
+        self.post(c,url,dict(intent='add',kind='Delivery',title='Private delivery',assignee=u['trade']))
+        self.assertIn('Private delivery',trade.get(url).text)
+        self.assertNotIn('Private delivery',client.get(url).text)
+        self.post(client,url,dict(intent='add',kind='Payment review',title='Not allowed'),403)
+        with database() as db:
+            item=source(db,'work.'+pid)[0]
+        change=dict(intent='update',state='Confirmed',version=records.version(item),id=item['id'])
+        self.post(client,url,change,404)
+        self.post(trade,url,change)
+        self.post(trade,url,change,409)
+        self.assertEqual(client.get(url+'?tab=finance').status_code,403)
+        self.assertEqual(client.get(path+'/clock').status_code,403)
+        self.assertEqual(c.get('/portfolio/plan').status_code,200)
+        self.assertIn('BEGIN:VCALENDAR',c.get(url+'?tab=calendar').text)
+        self.assertEqual(c.get(url+'?tab=studio').status_code,200)
+        self.assertEqual(client.get(url+'?tab=manual').status_code,200)
+
+    def test_crew_clock(self):
+        from portal import records
+        from portal.source_data import source
+        c,path,pid,u=self.build_trial('timer')
+        with database(write=True) as db:
+            db.run("UPDATE users SET role='field' WHERE id=?",(u['trade'],))
+        user=self.login('timertrade@example.test')
+        url=path+'/clock'
+        with patch('portal.app.now',return_value='2026-12-21T08:00:00-05:00'):
+            self.post(user,url,dict(intent='start',title='Trim',version=records.version({})))
+        with database() as db:
+            timer=source(db,'clock.'+u['trade'])
+        with patch('portal.app.now',return_value='2026-12-21T16:30:00-05:00'):
+            self.post(user,url,dict(intent='stop',version=records.version(timer),**{'break':'30'}))
+            self.post(user,url,dict(intent='stop',version=records.version(timer)),409)
+        with database() as db:
+            self.assertEqual(entries(db,pid,'time')[0]['data']['hours'],800)
+
     def test_overview_and_draws(self):
         c,path,pid,_=self.build_trial("overview")
         self.assertIn("0 of 0",c.get(path+"?space=all").text)
