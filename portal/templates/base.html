@@ -81,7 +81,7 @@
 {% else %}<div class="cw-links"><a href="{{ url_for('design_steps',pid=project.id) }}">Design steps</a>{% for item in ['proposal','estimate','schedule','invoice'] %}<a href="{{ url_for('module',pid=project.id,kind=item) }}">{{ labels[item] }}</a>{% endfor %}</div>{% endif %}
 {% endif %}
 {% endif %}
-{% if project and g.user and g.user.role not in ['client','vendor','trade'] %}<div class="desk-nav"><a href="{{ url_for('exchange',pid=project.id) }}">Project exchange</a></div>{% endif %}
+{% if project and g.user and g.user.role not in ['client','vendor','trade'] %}<div class="desk-nav"><a href="{{ url_for('exchange',pid=project.id) }}">Project exchange</a>{% if g.user.role in ['owner','operations','pm','finance'] %}<a href="{{ url_for('controls',pid=project.id) }}">Financial controls</a>{% endif %}</div>{% endif %}
 {% block body %}{% endblock %}
 </main></div>
 {% if g.user %}<nav class="cw-dock"><a href="{{ url_for('portfolio',list=1) }}">{{ icon('home') }}Projects</a>

@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% macro token(rid='',key='') %}{{ shield() }}<input type="hidden" name="version" value="{{ ver }}"><input type="hidden" name="rid" value="{{ rid }}"><input type="hidden" name="key" value="{{ key }}">{% endmacro %}
+{% macro button(action,label) %}<button class="btn" name="action" value="{{ action }}">{{ label }}</button>{% endmacro %}
+{% macro amount(k,label,v='') %}<label>{{ label }}<input type="number" step=".01" name="{{ k }}" value="{{ v }}"></label>{% endmacro %}
+{% block body %}
+<input type="hidden" name="version" value="{{ ver }}">
+<div class="cw-label">{{ project.name }} · {{ roles[g.user.role] }}</div><h1>Financial controls</h1>
+<nav class="desk-nav">{% for key,label in [('billing','Client invoices'),('allowances','Unconfirmed allowances'),('orders','Purchasing'),('policy','Approval rules'),('history','Activity')] %}<a class="{{ 'chosen' if tab==key }}" href="?tab={{ key }}">{{ label }}</a>{% endfor %}</nav>
+{% if s.notices %}<p>{{ s.notices[0].action }}</p>{% endif %}
+{% if tab=='billing' %}
+<p>Preview · Manual QuickBooks verification. Publication makes records visible in this portal only. No external delivery.</p>
+{% if fm %}<details class="card"><summary>QuickBooks · Review batch</summary>
+<form class="stack" method="post">{{ token() }}{% for id,x in batchable.items() %}<label><input type="checkbox" name="batch" value="{{ id }}"> {{ x[0] }} · {{ x[2] }} {{ x[3] }} · {{ x[5] }} {{ x[6] }}</label>{% endfor %}{{ button('batch','Approve export') }}</form>
+{% for b in s.batches %}<p><a href="?batch={{ loop.index0 }}">{{ b.at[:16] }} · Download register (CSV)</a></p>{% endfor %}</details>{% endif %}
+{% for r in rows %}{% set d=r.data %}
+<section class="card stack"><div class="cw-label">{{ d.kind }} / {{ 'Published' if r.status=='Reconciled' else r.status }} · {{ d.reference or 'Draft '+r.id[:8] }}</div>
+<h2>{{ r.title }} · {{ money(d.total) }}</h2><a href="{{ url_for('invoice_document',pid=project.id,rid=r.id) }}">Review PDF</a>
+{% if d.escalate %}<strong>Operations review · overdue</strong>{% endif %}
+{% if fm and r.status!='Voided' %}
+{% if r.status=='Draft' %}
+<form method="post" class="stack">{{ token(r.id) }}<label>Title<input name="title" value="{{ r.title }}"></label>
+{% for x in d.lines %}<label>Line {{ loop.index }} · {{ money(x.total) }}<input name="line{{ loop.index0 }}" value="{{ x.title }}"></label>{% endfor %}
+<label>Terms in calendar days<input type="number" name="terms" value="{{ d.terms }}" min="0" max="365"></label>
+<label>Payment instructions<textarea name="instructions">{{ d.get('instructions',p.instructions) }}</textarea></label>
+<label>Client note<textarea name="note">{{ d.note }}</textarea></label>
+<div>{{ button('save','Save draft') }} {{ button('approve','Approve & assign number') }}</div></form>
+{% if d.kind=='Monthly' and d.lines|length>1 %}{% for x in d.lines if x.adjustment %}<form method="post">{{ token(r.id) }}<input type="hidden" name="adjustment" value="{{ x.adjustment }}">{{ button('defer','Defer · '+x.title) }}</form>{% endfor %}{% endif %}
+{% if d.kind=='Draw' %}{% for m in rows if m.status=='Draft' and m.data.kind=='Monthly' %}<form method="post">{{ token(r.id) }}<input name="other" type="hidden" value="{{ m.id }}">{{ button('combine','Combine with '+m.title) }}</form>{% endfor %}{% endif %}
+{% elif r.status=='Approved' %}<strong>{{ d.conflict }}</strong><form class="stack" method="post">{{ token(r.id) }}<label>Reference confirmed in QuickBooks<input name="reference" required></label>{{ amount('total','Posted total including tax') }}{{ button('verify','Verify manual transfer') }}</form>
+{% elif r.status=='Verified' %}<form method="post">{{ token(r.id) }}<label><input type="checkbox" required name="due" value="{{ d.expected }}"> Due date confirmed in QuickBooks · {{ d.expected }}</label>{{ button('publish','Publish to client') }}</form>
+{% elif r.status=='Reconciled' %}
+<p>Due {{ d.due }} · Received {{ money(d.payments) }} · Credits {{ money(d.qb_credit) }}</p>
+<form method="post" class="stack">{{ token(r.id) }}<div class="two-col">{{ amount('payments','Cumulative payments',d.payments/100) }}{{ amount('qb_credit','QuickBooks credits',d.get('qb_credit',0)/100) }}</div><input name="reason" placeholder="Reason for reversal">{{ button('payment','Confirm QuickBooks allocation') }}</form>
+<form method="post">{{ token(r.id) }}{{ button('mute','Resume reminders' if d.mute else 'Suppress reminders') }}</form>
+<form method="post" class="stack">{{ token(r.id) }}<label>Client message or receipt{% if d.step is defined and not d.receipt %}<input type="hidden" name="step" value="{{ d.step }}">{% endif %}<textarea name="text" required>{{ d.receipt or d.reminder }}</textarea></label>{{ button('message','Approve & publish message') }}</form>
+{% for x in d.history %}<p>{{ x.at[:10] }} · {{ x.action }} · {{ money(x.payments) }} · {{ x.reason }}</p>{% endfor %}
+{% endif %}
+{% if r.status in ['Approved','Verified'] %}<details><summary>Void numbered invoice</summary><form method="post">{{ token(r.id) }}<input required name="reason" placeholder="Reason">{{ button('void','Void and retain number') }}</form></details>{% endif %}
+{% endif %}</section>{% else %}<p>No invoices yet. Prepare a draw or monthly draft from Invoices.</p>{% endfor %}
+{% if fm %}<section class="card"><h2>Unapplied cash · {{ money(s.credits|sum(attribute='amount')) }}</h2><form method="post" class="stack">{{ token() }}<select name="type"><option>Received</option><option>Applied in QuickBooks</option><option>Refunded in QuickBooks</option></select>{{ amount('amount','Amount') }}<input required name="reason" placeholder="QuickBooks reference and allocation">{{ button('credit','Record confirmed activity') }}</form>{% for c in s.credits %}<p>{{ c.action }} · {{ money(c.amount) }}</p>{% endfor %}</section>{% endif %}
+{% elif tab=='allowances' %}
+{% if not fm %}<details class="card"><summary>Open allowance from signed OFC</summary><form method="post" class="stack">{{ token() }}<input name="title" required placeholder="Allowance"><input name="code" required placeholder="Cost code">{{ amount('base','Original allowance before tax') }}<select name="method"><option>Markup</option><option>Margin</option></select>{{ amount('markup','OFC rate %') }}{{ amount('tax','Tax %',13) }}{{ button('open','Open allowance') }}</form></details>{% endif %}
+{% for k,a in s['items'].items() %}<section class="card stack"><div class="cw-label">{{ a.code }} · {{ a.stage }} · {{ a.exposure }}% forecast</div><h2>{{ a.title }}</h2>
+<p>Original {{ money(a.base) }} · Variance {{ money(a.variance) }} · Recognized {{ money(a.recognized) }}{% if a.alert %} · {{ a.alert }}% warning{% endif %}</p>
+{% for x in a.rows %}<div>{{ x.ref }} · {{ x.title }} · Internal {{ money(x.net) }} · Retail {{ money(x.retail) }} · {{ x.source }}
+{% if a.stage=='Working' and not x.locked and not fm %}<form method="post">{{ token('',k) }}<input type="hidden" name="index" value="{{ loop.index0 }}">{{ button('remove','Remove') }}</form>{% endif %}</div>{% endfor %}
+{% if a.stage=='Working' and not fm %}
+<details><summary>Add purchase or return</summary><form method="post" class="stack">{{ token('',k) }}<select name="type"><option>Purchase</option><option>Return</option><option>Rebate</option></select><input required name="ref" placeholder="Original transaction reference"><input name="title" placeholder="Description" required>
+<div class="two-col">{{ amount('net','Net transaction total (positive)') }}{{ amount('qty','Quantity',1) }}{{ amount('retail','Supplier retail per unit') }}{{ amount('material','Verified Material Items unit price') }}{{ amount('discount','Fallback discount %') }}</div>{{ button('cost','Record transaction') }}</form></details>
+<form method="post" class="stack">{{ token('',k) }}<label>Client title<input name="title" value="{{ a.title }}"></label>
+{% for x in a.rows if x.net>0 %}{% set i=a.rows.index(x) %}<div class="two-col"><label>Description<input name="desc{{ i }}" value="{{ x.title }}"></label>{{ amount('price'+i|string,'Client line total',x.retail/100) }}</div>{% endfor %}
+<div class="two-col"><select name="method"><option>Markup</option><option {{ 'selected' if a.method=='Margin' }}>Margin</option></select>{{ amount('markup','Rate %',a.markup/100) }}{{ amount('tax','Tax %',a.tax/100) }}{{ amount('forecast','Forecast total',a.forecast/100) }}{{ amount('committed','Open commitments',a.committed/100) }}</div>
+<textarea name="notes" placeholder="Client explanation">{{ a.notes }}</textarea><label><input type="checkbox" name="final"> Final reconciliation</label><label><input type="checkbox" name="early"> Request early savings release</label>{{ button('review','Submit for review') }}</form>
+{% else %}
+<p>{{ a.method or 'Markup' }} {{ a.markup/100 }}% · Tax {{ a.tax/100 }}% · {{ 'Final' if a.final else 'Partial' }} · {{ a.notes }}</p>
+{% if not fm %}<form method="post">{{ token('',k) }}{{ button('revise','Prepare revision') }}</form>{% endif %}
+{% if ops and a.stage=='Operations' %}<form method="post">{{ token('',k) }}<input required name="reason" placeholder="Approval explanation">{{ button('exception','Approve exception') }}</form>{% endif %}
+{% if fm and a.stage=='Finance' %}<form method="post">{{ token('',k) }}{{ button('release','Verify & publish reconciliation') }}</form>{% endif %}
+{% endif %}
+{% for v in a.versions %}<details><summary>Revision {{ loop.index }} · {{ v.at[:10] }} · {{ money(v.change) }}</summary>{% if v.adjustment %}<a href="{{ url_for('invoice_document',pid=project.id,rid=v.adjustment) }}">Reconciliation PDF</a>{% endif %}{% for part in v.parts %}<p>{{ part }}</p>{% endfor %}</details>{% endfor %}
+</section>{% endfor %}
+{% elif tab=='orders' %}
+{% for sel in selections %}<form class="card stack" method="post">{{ token(sel.id) }}<strong>{{ sel.title }} · {{ 'Ready to order' if sel.ready else 'Pending release or payment' }}</strong><label>Purchasing responsibility<select name="staff"><option value="">Choose team member</option>{% for m in staff %}<option value="{{ m.id }}" {{ 'selected' if sel.responsible==m.id }}>{{ m.name }}</option>{% endfor %}</select></label>{% if not fm %}{{ button('assign','Assign') }}{% endif %}</form>{% endfor %}
+{% for r,label,sig in orders %}<section class="card"><h2>{{ r.title }} · {{ money(r.data.amount) }}</h2><p>{{ r.data.category }} · {{ 'Approved' if sig and r.data.authorization==sig else label }}</p>
+{% if sig and label!='Ready' and not fm %}<form method="post">{{ token(r.id) }}{{ button('authorize','Approve for manual issue') }}</form>{% endif %}<a href="{{ url_for('detail',pid=project.id,identifier=r.id) }}">Review purchase order</a></section>{% endfor %}
+<section class="card"><h2>Available by cost code</h2>{% for k,b in budgets.items() %}<p>{{ k }} · {{ money(b.free) }} of {{ money(b.budget) }}</p>{% endfor %}</section>
+{% if ops %}<form method="post" class="card stack">{{ token() }}<h2>Adjust allocation</h2><input name="from" placeholder="Source code or blank for approved increase"><input name="to" required placeholder="Destination code">{{ amount('amount','Transfer amount') }}{{ amount('remaining','Source cost to complete',0) }}<input required name="reason" placeholder="Reason">{{ button('transfer','Record adjustment') }}</form>{% endif %}
+{% elif tab=='policy' %}
+<form class="card stack" method="post">{{ token() }}<h2>Purchasing and billing defaults</h2>
+<div class="two-col">{% for k,label in [('independent','Independent limit'),('manager','Manager limit'),('variance','Cost overrun'),('percent','Cost overrun %'),('review','Allowance review'),('threshold','Allowance %')] %}{{ amount(k,label,p[k]/100) }}{% endfor %}</div>
+<p>Employee limits are in cents. Use a role or employee ID as the key. Routing maps categories to roles. Payment terms are in days.</p>
+<details><summary>Team references</summary>{% for m in staff %}<p>{{ m.name }} · {{ m.role }} · {{ m.id }}</p>{% endfor %}</details><label>Net days<input type="number" name="terms" value="{{ p.terms }}"></label><textarea name="instructions">{{ p.instructions }}</textarea>
+{% for k in ['alerts','reminders','limits','routing','terms_by_type'] %}<label>{{ k|replace("_"," ")|title }} (JSON)<input name="{{ k }}" value="{{ p[k]|tojson|forceescape }}"></label>{% endfor %}
+{% if ops %}<select name="scope"><option value="project">This project</option><option value="company">Company defaults</option></select>{{ button('policy','Save rules') }}{% endif %}</form>
+{% else %}{% for x in s.notices+s.log %}<p>{{ x.at[:16] }} · {{ x.by }} · {{ x.action }}</p>{% endfor %}{% endif %}
+{% endblock %}
