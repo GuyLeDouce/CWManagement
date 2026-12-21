@@ -573,6 +573,10 @@ def budget_totals(db, pid):
                 matches[data["po_id"]] += data["amount"]
     for identifier, (category, value) in orders.items():
         totals[category]["open"] += max(0, value - matches[identifier])
+    if g.space=='build':
+        for t in controls.ledger(db,pid)['transfers']:
+            if t['from']:totals[t['from']]['changes']-=t['amount']
+            totals[t['to']]['changes']+=t['amount']
     return sorted(totals.items())
 
 ASSET_TYPES = {
@@ -1104,6 +1108,8 @@ def act_record(db, project, row, action):
             raise ValueError("Enter a variance explanation before posting above the PO value.")
         data["variance"]=read_text("variance")
     if action == "issue":
+        if row["kind"]=="po":
+            controls.check_order(db,pid,row,budget_totals)
         if row["kind"]=="po" and data.get("selection_ref"):
             if not connect.order_ready(db,pid,entry(db,data["selection_ref"],pid)):
                 raise ValueError("Recheck selection approval and payment before issuing.")
@@ -1313,40 +1319,8 @@ def invoices(pid):
 
 @app.post("/p/<pid>/invoices/<identifier>/reconcile")
 def reconcile(pid, identifier):
-    require_role(FINANCE)
-    try:
-        with database(write=True) as db:
-            project_access(db, pid)
-            db.lock(pid)
-            row = allowed_entry(db, pid, identifier)
-            if row["kind"] != "invoice" or row["status"] == "Voided":
-                abort(404)
-            reference = read_title("reference")
-            amount, paid, credit = (integer_money(read_text(key)) for key in ("amount", "payments", "qb_credit"))
-            if paid + credit + row["data"].get("tm_credit",0) > max(0, amount):
-                raise ValueError("Payments and credits exceed this invoice. Check the workspace and QuickBooks allocation.")
-            if paid < 0 or credit < 0:
-                raise ValueError("Payments and credits must be zero or higher.")
-            if any(other["data"].get("reference","").casefold() == reference.casefold() and other["id"] != identifier
-                   for other in entries(db, pid, "invoice", space="all")):
-                raise ValueError("That QuickBooks reference is already used on this project.")
-            row["data"].update(reference=reference, posted_total=amount, payments=paid, qb_credit=credit,
-                               due=validated_date(read_text("due")), reconciled_at=now(),
-                               reconciled_by=g.user["name"])
-            update(db, row, status="Reconciled", audience="client")
-            if g.space=="build":
-                allowances.sync_invoice(db,pid,row)
-                connect.handoff(db,pid,row,"Reconciled")
-                if row['data'].get('kind')=='Draw' and row['data'].get('period')=='7':
-                    used={k for inv in entries(db,pid,'invoice') if inv['status']!='Voided' for k in inv['data'].get('adjustments',[])}
-                    for adj in entries(db,pid,'change'):
-                        d=adj['data']
-                        if d.get('tm') and d['total']<0 and not d.get('settled_credit') and adj['id'] not in used:
-                            allowances.final_credit(db,pid,adj['id'],-d['total'])
-        flash("QuickBooks reconciliation saved.", "success")
-    except ValueError as error:
-        flash(str(error), "error")
-    return redirect(url_for("detail", pid=pid, identifier=identifier))
+    require_role({'finance'})
+    return redirect(url_for('controls',pid=pid))
 
 @app.route("/company/<kind>", methods=["GET", "POST"])
 def company(kind):
@@ -3139,6 +3113,21 @@ def tm_allowances(pid):
                 if adj.get('refund_due') and not adj.get('refund_reference'):refunds[k]=adj['refund_due']
         stamp=rules.stamp([cfg,state,partners,refunds])
         if writing:
+            action=request.form.get('action')
+            if action in ('exception','publish'):
+                item=state['active'].get(request.form.get('item'))
+                if not item or item['stage']!='Internal Review':abort(400)
+                fingerprint=records.version([item['actual'],item['original'],item['docs']])
+                if action=='exception':
+                    require_role(controls.OPS)
+                    item.update(ops_review=fingerprint,ops_by=g.user['name'],ops_at=now())
+                    records.save(db,'tm.'+pid,state)
+                    return redirect(url_for('tm_allowances',pid=pid))
+                require_role({'finance'})
+                diff=item['actual']-item['original']
+                p=controls.policy(db,pid)
+                if (diff>p['review'] or diff*10000>p['threshold']*item['original']) and item.get('ops_review')!=fingerprint:
+                    abort(409,'Operations review required.')
             try:allowances.operate(db,project,state,cfg,partners)
             except (ValueError,InvalidOperation) as e:abort(400,str(e))
             return redirect(url_for('tm_allowances',pid=pid))
@@ -3184,7 +3173,8 @@ def coordinate(pid):
             prefs=coordination.preferences(cfg,g.user['id']))
 
 # Staff and client workspaces remain separate from contractual approval endpoints.
-from . import desk, connect
+from . import desk, connect, controls
+controls.install(app,project_access,budget_totals)
 connect.install(app,project_access,act_record,store_asset)
 
 @app.route('/p/<pid>/work',methods=['GET','POST'])

@@ -85,6 +85,7 @@ def update(db, row, *, status=None, audience=None, partner=None, title=None, bod
 
 def visible(row, user):
     role = user["role"]
+    if row["kind"]=="invoice" and role=="client" and row["status"]!="Reconciled":return False
     if row["kind"] == "comment":
         return (role in MANAGEMENT or row["author"] == user["id"] or
                 (role == "client" and row["audience"] in {"client", "shared"}) or
@@ -184,7 +185,20 @@ def draft_invoice(db, project, author, kind, reference):
         net = int((Decimal(full) * 10_000 / (10_000 + tax)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
         lines.append({"title": MILESTONES[index][0], "amount": net, "tax": full - net, "total": full})
         label = f"Draw {index + 1} · {MILESTONES[index][0]}"
-        included = [r for r in changes if r["data"].get("total", 0) < 0]
+        included=[]
+        credit_allocations={}
+        for r in entries(db,project['id'],'change'):
+            if r['status']!='Accepted' or r['data'].get('settled_credit') or r['data'].get('total',0)>=0:continue
+            allocated=sum(i['data'].get('credit_allocations',{}).get(r['id'],0) for i in existing)
+            if any(r['id'] in i['data'].get('adjustments',[]) and r['id'] not in i['data'].get('credit_allocations',{}) for i in existing):continue
+            original=-r['data']['total']
+            take=min(original-allocated,full)
+            if take<=0:continue
+            net=r['data']['estimate_amount']
+            portion=round(net*(allocated+take)/original)-round(net*allocated/original)
+            included.append(dict(r,data=dict(r['data'],total=-take,estimate_amount=portion)))
+            credit_allocations[r['id']]=take
+            full-=take
     elif kind == "Monthly":
         date.fromisoformat(reference + "-01")
         included = [r for r in changes if r["data"].get("total", 0) > 0
@@ -205,9 +219,9 @@ def draft_invoice(db, project, author, kind, reference):
             group["tax"]+=total-net
             group["total"]+=total
             group["parts"].append(row["title"]+" "+money(net))
-        else:lines.append({"title": row["title"], "amount": net, "tax": total - net, "total": total})
+        else:lines.append({"adjustment":row["id"],"title": row["title"], "parts":row["data"].get("allowance_parts",[]), "amount": net, "tax": total - net, "total": total})
     lines.extend(grouped.values())
     return insert(db, project["id"], "invoice", label, author, data={
         "kind": kind, "period": reference, "lines": lines, "total": sum(line["total"] for line in lines),
-        "adjustments": [r["id"] for r in included],
+        "adjustments": [r["id"] for r in included], "credit_allocations":credit_allocations if kind=="Draw" else {},
     })

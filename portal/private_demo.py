@@ -41,6 +41,13 @@ def install(app,new_project,issue_proposal,design_invoice):
             db.run("INSERT INTO assets VALUES(?,?,?,?)",(rid,'exterior.webp','image/webp',(Path(__file__).parent/'static/cedar.webp').read_bytes()))
             return rid
         lake=make('The Lakehouse','Construction')
+        design_invoice(db,lake,'Design services · Sample',850000,110500)
+        insert(db,lake,'po','Entry hardware',actor,partner=users['vendor']['id'],audience='assigned',data=dict(space='build',amount=315000,category='Doors',due=day(12)))
+        from .controls import ledger
+        s=ledger(db,lake)
+        s['transfers'].append({'from':'','to':'Doors','amount':425000})
+        s['items']['roof']=dict(title='Roofing',code='Roofing',base=2500000,markup=1000,tax=1300,rows=[dict(title='Roof panels',ref='Sample-1',net=2240000,retail=2450000,qty='1',source='Supplier',type='Purchase')],versions=[],recognized=0,stage='Working',forecast=0,committed=0,notes='')
+        records.save(db,'control.'+lake,s)
         photo=pic(lake)
         for k,start,end in [('Framing',-8,-3),('Cabinet installation',1,3),('Interior trim',3,8)]:
             insert(db,lake,'schedule',k,actor,status='Complete' if end<0 else 'Published',audience='shared',partner=users['field']['id'],data=dict(start=day(start),finish=day(end),workdays=end-start+1,progress=0,predecessors=[]))
@@ -90,7 +97,7 @@ if(token)fetch('/preview',{method:'POST',headers:{'X-Preview':token}}).then(r=>{
     @app.route('/preview',methods=['GET','POST'])
     def demo_gate():
         if request.method=='GET':return '<title>Cedar Winds</title><body>Open your private preview link to begin.<script src="/preview.js"></script></body>'
-        if not hmac.compare_digest(hashlib.sha256(request.headers.get('X-Preview','').encode()).hexdigest(),'c70ac694089ea18ba0d437caa77cc203c675bb9e73d95060352f44d261e74a19'):abort(403)
+        if not hmac.compare_digest(hashlib.sha256(request.headers.get('X-Preview','').encode()).hexdigest(),'e36b6df74af4753a863ceed020c672bde14109ed16a350ecc2581da644b20859'):abort(403)
         switch('owner')
         return 'OK'
     @app.post('/preview-role')

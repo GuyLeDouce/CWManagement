@@ -209,6 +209,98 @@ class PortalWorkflow(unittest.TestCase):
         with patch('portal.weather.urlopen',side_effect=OSError):
             self.assertIsNone(latest_observation(45,-78))
 
+    def manager(self,pid):
+        email=pid+'@finance.test'
+        with database(write=True) as db:
+            if not db.one('SELECT id FROM users WHERE email=?',(email,)):
+                u=uid()
+                db.run("INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",(u,email,'Finance','finance',generate_password_hash('member-test-password')))
+                db.run('INSERT INTO members VALUES(?,?)',(pid,u))
+        return self.login(email)
+
+    def post_invoice(self,pid,rid,paid):
+        from portal.domain import entry
+        from portal.controls import today,timedelta
+        c=self.manager(pid)
+        def post(action,**fields):
+            self.build_post(c,'/p/'+pid+'/controls',action,rid=rid,**fields)
+        with database() as db:r=entry(db,rid)
+        if r['status']=='Draft':
+            post('approve')
+            with database() as db:d=entry(db,rid)['data']
+            post('verify',reference=d['reference'],total=d['total']/100)
+            post('publish',due=str(today()+timedelta(days=14)))
+        post('payment',payments=paid)
+
+    def test_batch_reversal_and_client_boundary(self):
+        from portal.domain import entry
+        from portal.controls import ledger
+        c,path,pid,users=self.build_trial('revpay')
+        f=self.manager(pid)
+        client=self.login('revpayclient@example.test')
+        url=path+'/controls'
+        self.assertEqual(client.get(url).status_code,403)
+        rid=self.post(c,path+'/invoices?space=design',dict(kind='Design',title='Services',amount='500',tax='13')).location.split('?')[0].split('/')[-1]
+        pdf=path+'/billing/'+rid+'.pdf'
+        self.assertEqual(app.test_client().get(pdf).status_code,302)
+        self.assertEqual(client.get(pdf).status_code,404)
+        self.post_invoice(pid,rid,565)
+        self.assertEqual(client.get(pdf).mimetype,'application/pdf')
+        self.build_post(f,url,'payment',400,rid=rid,payments=0)
+        self.build_post(f,url,'payment',rid=rid,payments=0,reason='Returned')
+        with database() as db:
+            self.assertEqual(entry(db,rid)['data']['payments'],0)
+            self.assertIn('reversal',ledger(db,pid)['notices'][0]['action'])
+        self.build_post(f,url,'batch',batch=[pid])
+        self.build_post(f,url,'batch',409,batch=[pid])
+        self.assertIn('Trial revpay',f.get(url+'?batch=0').text)
+        self.assertEqual(c.get(url+'?batch=0').status_code,403)
+
+    def test_draw_credit_rollover(self):
+        from portal.domain import insert,entry,draft_invoice
+        c,path,pid,users=self.build_trial('carrydraw')
+        with database(write=True) as db:
+            p=db.one('SELECT * FROM projects WHERE id=?',(pid,))
+            insert(db,pid,'proposal','Contract','owner',status='Acknowledged',data=dict(type='Opinion of Forecasted Costs',accepted_at=now(),snapshot=dict(total=10000000,subtotal=10000000,closeout=100000,tax_rate=0)))
+            insert(db,pid,'change','Credit','owner',status='Accepted',data=dict(total=-1500000,estimate_amount=-1500000))
+            insert(db,pid,'schedule','Complete','owner',status='Complete',data=dict(milestone='1'))
+            a=entry(db,draft_invoice(db,p,'owner','Draw','0'))
+            b=entry(db,draft_invoice(db,p,'owner','Draw','1'))
+            self.assertEqual(a['data']['total'],0)
+            self.assertEqual(b['data']['total'],1500000)
+
+    def test_approval_gates(self):
+        from portal.domain import entry
+        c,path,pid,users=self.build_trial('gates')
+        f=self.manager(pid)
+        client=self.login('gatesclient@example.test')
+        self.post(c,path+'/invoices?space=design',dict(kind='Design',title='Visit',amount='100',tax='13'))
+        with database() as db:rid=entries(db,pid,'invoice',space='design')[0]['id']
+        url=path+'/controls'
+        self.build_post(c,url,'approve',403,rid=rid)
+        self.build_post(f,url,'approve',rid=rid)
+        self.build_post(f,url,'verify',rid=rid,reference='wrong',total='113')
+        self.build_post(f,url,'publish',409,rid=rid)
+        self.assertEqual(client.get(path+'/billing/'+rid+'.pdf').status_code,404)
+        self.assertEqual(f.get(path+'/billing/'+rid+'.pdf').mimetype,'application/pdf')
+        self.build_post(f,url,'void',rid=rid,reason='Incorrect scope')
+        with database() as db:self.assertEqual(entry(db,rid)['status'],'Voided')
+
+    def test_revision_controls(self):
+        from portal.controls import ledger
+        c,path,pid,users=self.build_trial('retail')
+        f=self.manager(pid)
+        url=path+'/controls?tab=allowances'
+        self.build_post(c,url,'open',title='Roof',code='Roof',base='1000',markup=0,tax=13)
+        with database() as db:k=next(iter(ledger(db,pid)['items']))
+        self.build_post(c,url,'cost',key=k,title='Steel',ref='s1',type='Purchase',retail=1500,net=1200)
+        self.build_post(c,url,'review',key=k,title='Roof',markup=0,tax=13,final='yes')
+        self.build_post(f,url,'release',409,key=k)
+        self.build_post(c,url,'exception',key=k,reason='Verified')
+        self.build_post(f,url,'release',key=k)
+        self.build_post(f,url,'release',409,key=k)
+        with database() as db:self.assertEqual(entries(db,pid,'change')[0]['data']['total'],56500)
+
     def build_trial(self,tag):
         c=self.login('owner@example.test','owner-test-password')
         path=self.post(c,'/projects',dict(name='Trial '+tag,closeout='1000')).location
@@ -258,17 +350,20 @@ class PortalWorkflow(unittest.TestCase):
         self.build_post(c,url,'bill',400,**fields,**{'alloc'+a:'40','alloc'+b:'55'})
         self.build_post(c,url,'bill',**fields,**{'alloc'+a:'40','alloc'+b:'60'})
         self.assertEqual(allocation(300000,1300,False,{'a':300000},False)[0],300000)
+        finance=self.manager(pid)
         for k in (a,b):
             self.build_post(c,url,'finish',item=k)
             self.build_post(c,url,'review',item=k)
-            self.build_post(c,url,'publish',400,item=k,verify='on')
+            self.build_post(c,url,'exception',item=k)
+            self.build_post(finance,url,'publish',400,item=k,verify='on')
             self.build_post(c,url,'document',item=k,document=(io.BytesIO(b'%PDF-test'),'cost.pdf'))
             with database() as db:doc=source(db,'tm.'+pid)['active'][k]['docs'][0]
             self.assertEqual(client.get(path+'/r/'+doc+'/download').status_code,404)
             before=client.get(path+'/r/'+k).text
             self.assertNotIn('Internal Review',before)
             self.assertNotIn('Actual cost $',before)
-            self.build_post(c,url,'publish',item=k,verify='on',share=doc if k==a else [])
+            self.build_post(c,url,'exception',item=k)
+            self.build_post(finance,url,'publish',item=k,verify='on',share=doc if k==a else [])
             self.assertEqual(client.get(path+'/r/'+doc+'/download').status_code,200 if k==a else 404)
         self.assertIn('Actual cost',client.get(path+'/r/'+a).text)
         with database(write=True) as db:
@@ -350,6 +445,9 @@ class PortalWorkflow(unittest.TestCase):
         order=self.post(c,url,form).location.split('/')[-1]
         self.post(c,url,form,409)
         self.act(c,pid,order,'issue')
+        with database() as db:self.assertEqual(entry(db,order)['status'],'Draft')
+        self.build_post(c,path+'/controls?tab=orders','transfer',to='Doors',amount='500',remaining=0,reason='Approved budget increase')
+        self.act(c,pid,order,'issue')
         with database() as db:
             row=entry(db,order)
             task=entry(db,row['data']['delivery_task'])
@@ -365,11 +463,12 @@ class PortalWorkflow(unittest.TestCase):
         self.assertIn('Rebar tie wire',c.get(url).text)
         self.post(c,path+'/invoices?space=design',dict(kind='Design',title='Visit',amount='100',tax='13'))
         with database() as db:rid=entries(db,pid,'invoice',space='design')[0]['id']
-        self.post(c,path+'/invoices/'+rid+'/reconcile',dict(reference='reg3',amount='113',payments='20'))
-        rows=b'Num,Amount,Payments,Credits\nreg3,113,20,0'
+        self.post_invoice(pid,rid,20)
+        with database() as db:ref=entries(db,pid,'invoice',space='design')[0]['data']['reference']
+        rows=f'Num,Amount,Payments,Credits\n{ref},113,20,0'.encode()
         result=self.post(c,url,dict(action='references',file=(io.BytesIO(rows),'invoice.csv')),200)
         self.assertIn('Matched',result.text)
-        self.post(c,url,dict(action='references',file=(io.BytesIO(rows.replace(b'reg3',b'unknown')),'invoice.csv')),400)
+        self.post(c,url,dict(action='references',file=(io.BytesIO(rows.replace(ref.encode(),b'unknown')),'invoice.csv')),400)
 
     def test_exchange_notes(self):
         c,path,pid,users=self.build_trial('notesx')
@@ -557,7 +656,7 @@ class PortalWorkflow(unittest.TestCase):
             with database() as db:
                 invoice=next(r for r in entries(db,pid,'invoice',space='design') if r['status']=='Draft')
                 self.assertEqual(invoice['data']['total'],amount*100)
-            self.post(owner,path+'/invoices/'+invoice['id']+'/reconcile',dict(reference=ref,amount=str(amount),payments=str(amount)))
+            self.post_invoice(pid,invoice['id'],amount)
         step(owner,'offer',403,slot='2039-01-01T12:00')
         pay('visit-01',1695)
         step(owner,'offer',slot='2039-01-01T12:00')
@@ -1205,13 +1304,12 @@ class PortalWorkflow(unittest.TestCase):
             invoice = entries(db, pid, "invoice")[0]
             self.assertEqual(invoice["data"]["total"], 5_627_400)
             self.assertEqual(invoice["data"]["adjustments"], [credit])
-        self.post(owner, f"/p/{pid}/invoices/{draft}/reconcile",
-                  {"reference": "QB-100", "amount": "56274", "payments": "25000", "qb_credit": "0"})
+        self.post_invoice(pid,draft,25000)
         self.assertEqual(one.get(f"/p/{pid}/r/{draft}").status_code, 200)
         self.post(owner,f"/p/{pid}/invoices?space=design",dict(kind="Design",title="Visit",amount="100",tax="13"))
         with database() as db:
             ref = entries(db,pid,"invoice",space="design")[0]["id"]
-        self.post(owner,f"/p/{pid}/invoices/{ref}/reconcile",dict(reference="qb-100",amount="113",payments="20"))
+        self.post(owner,f"/p/{pid}/invoices/{ref}/reconcile",dict(reference="qb-100",amount="113",payments="20"),403)
         with database() as db:
             self.assertEqual(entries(db,pid,"invoice",space="design")[0]["status"],"Draft")
         with database() as db:
@@ -1230,7 +1328,7 @@ class PortalWorkflow(unittest.TestCase):
         revised_monthly = self.post(owner, f"/p/{pid}/invoices", {"kind": "Monthly", "billing_month": now()[:7]})
         self.assertNotEqual(monthly.location, revised_monthly.location)
         for payment in ("451","452"):
-            self.post(owner,revised_monthly.location.replace("/r/","/invoices/")+"/reconcile",dict(reference="QB-SEL",amount="452",payments=payment))
+            self.post_invoice(pid,revised_monthly.location.split("/")[-1],payment)
             self.act(owner,pid,spec,"release")
             if payment=="451":
                 self.assertIn(b"Confirm payment",owner.get(f"/p/{pid}/r/{spec}").data)
@@ -1275,7 +1373,7 @@ class PortalWorkflow(unittest.TestCase):
         with database() as db:
             invoice = entries(db,pid,"invoice",space="design")[0]
             self.assertEqual(invoice["data"]["total"],11300)
-        self.post(owner,path+"/invoices/"+invoice["id"]+"/reconcile",dict(reference="DES-1",amount="113",payments="20"))
+        self.post_invoice(pid,invoice["id"],20)
         with database() as db:
             self.assertEqual(finance_view(db,pid,"design")[1]["due"],9300)
             self.assertEqual(finance_view(db,pid,"build")[1]["due"],0)
