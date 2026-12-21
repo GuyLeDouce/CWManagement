@@ -31,3 +31,4 @@
 .plan-dot{color:var(--teal);font-size:23px}.plan-dot.conflict{color:#c87305}
 .recover small{display:block;margin-top:8px}
 .recover summary{color:var(--deep);font-weight:600}
+.demo{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;background:#102f41;color:white;font-size:13px}.demo select,.demo button{font:600 13px Arial;padding:9px;color:white;background:#22546a;border:1px solid #538491;border-radius:7px;width:auto;max-width:100%}.demo strong{font-size:11px;letter-spacing:.09em;margin-right:8px}.demo option{color:#123;background:white}@media(max-width:660px){.demo{gap:5px}.demo select{max-width:52%}.demo button{font-size:12px;padding:8px 5px}}
