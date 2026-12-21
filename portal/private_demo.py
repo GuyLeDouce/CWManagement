@@ -65,7 +65,7 @@ def install(app,new_project,issue_proposal,design_invoice):
         row['data'].update(accepted_at=now(),signed=[dict(id=users['client']['id'],name='Sample homeowner',at=now())])
         update(db,row,status='Signed')
         bill=entry(db,design_invoice(db,pine,'Site visit',150000,19500,site_proposal=rid))
-        bill['data'].update(posted_total=169500,payments=169500,reference='SAMPLE-VISIT')
+        bill['data'].update(posted_total=169500,qb_credit=0,payments=169500,reference='SAMPLE-VISIT')
         update(db,bill,status='Reconciled')
         state=rooms.get(db,pine)
         state['design_flow']=dict(status='Pending',completed=now(),summary='Your site visit is complete.',scope='Preliminary design, initial budget and presentation.',timeline='Confirm the meeting following payment.',terms='Optional design services.',fee=850000,tax=1300,hourly=25000,included=3,primary=users['client']['id'])
