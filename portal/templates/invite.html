@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cedar Winds • Quote</title><link rel="stylesheet" href="/static/portal.css">
+<main><form class="card stack" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><div class="cw-label">Cedar Winds Design-Build</div><h1>{{ row.title }}</h1><p>{{ row.body }}</p>
+{% for l in row.data.pricing_lines %}<label>{{ l.room }} {{ l.name }} · {{ l.quantity }} {{ l.unit }} · CAD per unit<input required type="number" name="unit_rate" step=".01" min="0"></label>{% else %}<label>Total CAD before tax<input required type="number" name="quote_amount" step=".01" min=".01"></label>{% endfor %}
+<label>Notes<textarea name="quote_notes"></textarea></label><button class="btn">Submit one-time quote</button></form></main></html>

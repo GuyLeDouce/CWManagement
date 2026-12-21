@@ -50,7 +50,8 @@
 {% if not ready %}<p>Email is unavailable. Publish and copy the request for manual delivery.</p>{% endif %}
 {% elif q.status!='Sending' %}<div class="pc-tools"><button type="button" class="btn secondary" data-copy>Copy email</button><a class="btn" href="{{ link('quote',q.id) }}">Enter vendor quote</a><a href="{{ link('repeat',q.id) }}">Repeat request</a></div>{% endif %}</section>
 {% elif page=='quote' %}
-<form class="card stack" method="post">{{ token() }}<h2>{{ q.vendor }} · Record quote</h2>
+<form class="card stack" method="post" enctype="multipart/form-data">{{ token() }}<h2>{{ q.vendor }} · Record quote</h2>
+<a href="{{ link('csv',q.id) }}">Download unit price template</a><label>Bulk prices · CSV replaces manual entries for matching rows<input type="file" accept=".csv" name="upload"></label>
 <label>Vendor quote number or reference<input name="ref"></label>
 <p>Convert pack prices to the requested unit first. Use CAD before HST. Blank rows leave current prices unchanged.</p>
 {% for k,r in q.lines.items() %}<label class="pc-row">{{ r.name }} · {{ r.unit }} {{ '· previously entered' if k in q.priced }}<input type="number" min=".01" step=".01" name="cost:{{ k }}" placeholder="$ per {{ r.unit }}"></label>{% endfor %}

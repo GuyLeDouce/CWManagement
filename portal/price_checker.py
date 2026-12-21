@@ -132,8 +132,16 @@ def change_set(data,q):
     if q:
         if q['status'] not in ('Sent','Published','Partially priced','Priced'):
             abort(409)
+        prices={}
+        upload=request.files.get('upload')
+        if upload:
+            from .connect import read_rows
+            for row in read_rows(upload,['ID','Item','Unit','Price']):
+                k=row['ID']
+                if k not in q['lines'] or k in prices or row['Unit']!=q['lines'][k]['unit'] or row['Item']!=q['lines'][k]['name']:abort(400,'Check vendor template IDs, names and units.')
+                prices[k]=row['Price'].strip()
         for key,item in q['lines'].items():
-            raw=field('cost:'+key)
+            raw=prices.get(key) or field('cost:'+key)
             if not raw:continue
             if not re.fullmatch(r'\d{1,7}(?:\.\d{1,2})?',raw) or not integer_money(raw):
                 abort(400,'Enter positive unit costs with up to two decimals.')
@@ -167,6 +175,9 @@ def home():
         if writing and field('version')!=stamp:abort(409,'Pricing or requests changed. Reload before continuing.')
         rid=request.args.get('id','')
         q=data['requests'].get(rid)
+        if q and not writing and request.args.get('view')=='csv':
+            from .connect import download
+            return download('vendor-prices',[['ID','Item','Unit','Price']]+[[k,v['name'],v['unit'],''] for k,v in q['lines'].items()])
         if rid and not q:abort(404)
         page=request.args.get('view','list')
         email=request.args.get('vendor','')
@@ -230,9 +241,10 @@ def home():
             if action=='publish':return go('preview',rid)
         elif action in ('review','apply'):
             changes=change_set(data,q)
+            if request.files.get('upload') and action!='review':abort(400)
             if action=='review':
                 return render_template('checker.html',page='review',changes=changes,data=data,
-                    fields=[(k,v) for k,v in request.form.items(multi=True) if k not in ('_csrf','action','version') and v],
+                    fields=[(k,v) for k,v in request.form.items(multi=True) if k not in ('_csrf','action','version') and v and not k.startswith('cost:')]+([('cost:'+v['item'],format(v['price']/100,'.2f')) for v in changes.values()] if q else []),
                     version=stamp,q=q)
             for key,r in changes.items():
                 prior=data['rates'].get(key)
