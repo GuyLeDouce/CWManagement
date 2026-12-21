@@ -1,0 +1,19 @@
+{% extends 'base.html' %}{% block body %}
+<div class="cw-label">{{ project.name }}</div><h1>Project exchange</h1>
+{% if link %}<section class="card"><h2>Private bid invitation</h2><p>Share with the assigned bidder only. Anyone holding this link can submit once within seven days.</p><input readonly value="{{ link }}"><a href="{{ link }}">Open invitation</a></section>{% endif %}
+<div class="two-col">
+<section class="card stack"><h2>Field notes</h2><p>Keep this page open to work offline. Queued text stays on this device until synced to the internal Job Log. Use a private device.</p>
+<form class="stack" id="journal" method="post" data-user="{{ g.user.id }}" data-project="{{ project.id }}">{{ shield() }}<input type="hidden" name="action" value="note"><textarea name="body" required maxlength="5000" placeholder="What happened on site?"></textarea><button class="btn">Save field note</button><output aria-live="polite"></output><button type="button" class="btn secondary">Retry sync</button></form></section>
+{% if finance %}
+<section class="card stack"><h2>Bid invitations</h2>{% for r in bids %}<form class="stack" method="post">{{ shield() }}<input type="hidden" name="bid" value="{{ r.id }}"><b>{{ r.title }}</b><div><button class="btn" name="action" value="invite">{{ 'Replace' if r.data.invite else 'Create' }} one-time link</button>{% if r.data.invite %}<button name="action" value="revoke">Revoke</button>{% endif %}</div></form>{% else %}Issue a bid to an assigned partner first.{% endfor %}</section>
+<section class="card stack"><h2>Build calendar</h2><a href="{{ url_for('project_work',pid=project.id,tab='calendar',space='build') }}">Export schedule (.ics)</a>
+<form class="stack" method="post" enctype="multipart/form-data">{{ shield() }}<p>Return edited all-day dates with original event IDs. Linked tasks stay in Scheduling.</p><input type="file" name="file" accept=".ics" required><button class="btn" name="action" value="calendar">Review dates</button></form>
+{% if changes %}<form method="post">{{ shield() }}{% for c in changes %}<p>{{ c.title }} · {{ c.previous }} → {{ c.start }} to {{ c.finish }}</p>{% endfor %}<input type="hidden" name="version" value="{{ stamp }}"><button class="btn" name="action" value="dates">Apply dates</button></form>{% endif %}</section>
+<section class="card stack"><h2>QuickBooks Desktop reconciliation</h2><p>Compare the invoice register against your company file. Record confirmed payments in Invoices.</p><a href="?export=invoices">Download invoice register (.csv)</a>
+<form method="post" enctype="multipart/form-data" class="stack">{{ shield() }}<label>Upload register updated with QuickBooks amounts<input type="file" name="file" required accept=".csv"></label><button name="action" value="compare" class="btn">Compare without posting</button></form>
+{% for c in comparisons %}<div><a href="{{ url_for('detail',pid=project.id,identifier=c.row.id) }}">{{ c.row.title }}</a><strong> · {{ 'Matched' if c.matches else 'Review' }}</strong><p>Register {{ c.ref }} · {{ money(c.total) }} total · {{ money(c.paid) }} paid · {{ money(c.credit) }} credits</p><p>Portal · {{ money(c.row.data.get('posted_total',c.row.data.total)) }} total · {{ money(c.row.data.get('payments',0)) }} paid · {{ money(c.row.data.get('qb_credit',0)) }} credits</p></div>{% endfor %}</section>
+{% endif %}
+{% if chief %}<section class="card stack"><h2>Chief Architect takeoff</h2><p>Upload a CSV with columns Room,Description,Quantity,Unit. This replaces the comparison list only. Existing estimates stay intact.</p>
+<form class="stack" method="post" enctype="multipart/form-data">{{ shield() }}<input type="file" name="file" accept=".csv" required><button class="btn" name="action" value="chief">Load comparison</button></form>
+{% for r in materials %}<div>{{ r.Room }} · {{ r.Description }} · {{ r.Quantity }} {{ r.Unit }}</div>{% endfor %}</section>{% endif %}
+</div><script src="/static/journal.js" defer></script>{% endblock %}

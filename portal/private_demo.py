@@ -51,6 +51,7 @@ def install(app,new_project,issue_proposal,design_invoice):
         insert(db,lake,'message','Site photos are ready',actor,status='Open',audience='shared',body='Review the new exterior photo in your gallery.')
         insert(db,lake,'inventory','Cedar posts',actor,status='Published',audience='internal',data=dict(quantity=8,unit='pieces',location='Rack B'))
         insert(db,lake,'todo','Confirm lighting layout',actor,status='Open',audience='internal',partner=users['pm']['id'],data={'due':day(-1)})
+        insert(db,lake,'bid','Exterior cedar supply',actor,status='Issued',audience='assigned',partner=users['vendor']['id'],body='Supply cedar boards delivered to the shop.',data={'category':'Siding','due':day(7),'quotes':[],'target':0})
         jobs=[]
         for k,r,title in [('Timber preparation','shop','Prepare eight cedar posts'),('Delivery','vendor','Confirm millwork delivery'),('Design handoff','architecture','Review the drawing set'),('Sample request','interior','Oak finish sample'),('Inspection','field','Pre-drywall walk'),('Deficiency','trade','Check trim clearance'),('Home manual','client','Cabinet care'),('Payment review','finance','Check millwork invoice'),('Consultation','admin','Confirm the visit')]:
             jobs.append(dict(id=uid(),kind=k,author=actor,assignee=users[r]['id'],title=title,due=day(4),state='Open',history=[],checks=[],body='Sample assignment for the preview.'))
@@ -72,7 +73,7 @@ def install(app,new_project,issue_proposal,design_invoice):
         rooms.store(db,pine,state)
 
     def gate():
-        if request.endpoint in ('health','demo_gate','demo_script'):return
+        if request.endpoint in ('health','demo_gate','demo_script','bid_reply','static'):return
         if session.get('demo')!=True:abort(404)
         if request.endpoint in ('website_lead','notify_record') or (request.blueprint=='auth' and request.endpoint!='auth.logout'):
             abort(403)

@@ -71,7 +71,7 @@ def load_user():
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
                         g.space = record_account(record)
-    if not g.user and not (request.blueprint == "auth" or request.endpoint=="help_page"):
+    if not g.user and not (request.endpoint=="bid_reply" or request.blueprint == "auth" or request.endpoint=="help_page"):
         if request.endpoint=="detail" and request.method=="GET":
             session["record_after_login"]={key:request.view_args[key] for key in ("pid","identifier")}
         return redirect(url_for("auth.login"))
@@ -1169,6 +1169,11 @@ def act_record(db, project, row, action):
             for change in entries(db, pid, "change")
         ):
             raise ValueError("An accepted Client Request is required for this price adjustment.")
+        if data.get("needs_approval") and choices_price(data)>data["allowance"]:
+            paid=connect.settled(db,pid)
+            if not any(c["id"] in paid and c["status"]=="Accepted" and c["data"].get("spec_id")==row["id"]
+                       and c["data"].get("decision_id")==data.get("decision_id") for c in entries(db,pid,"change")):
+                raise ValueError("Confirm payment of the selection invoice before releasing for ordering.")
         data["released_at"] = now()
         data["released_by"] = g.user["name"]
         return "Released"
@@ -1240,6 +1245,7 @@ def record_action(pid, identifier):
                 return redirect(url_for("form_record", pid=pid, identifier=copy))
             status = act_record(db, project, row, action)
             update(db, row, status=status)
+            connect.handoff(db,pid,row,status)
         flash("Updated.", "success")
     except (ValueError, InvalidOperation) as error:
         flash(str(error), "error")
@@ -1325,6 +1331,7 @@ def reconcile(pid, identifier):
             update(db, row, status="Reconciled", audience="client")
             if g.space=="build":
                 allowances.sync_invoice(db,pid,row)
+                connect.handoff(db,pid,row,"Reconciled")
                 if row['data'].get('kind')=='Draw' and row['data'].get('period')=='7':
                     used={k for inv in entries(db,pid,'invoice') if inv['status']!='Voided' for k in inv['data'].get('adjustments',[])}
                     for adj in entries(db,pid,'change'):
@@ -3172,7 +3179,8 @@ def coordinate(pid):
             prefs=coordination.preferences(cfg,g.user['id']))
 
 # Staff and client workspaces remain separate from contractual approval endpoints.
-from . import desk
+from . import desk, connect
+connect.install(app,project_access,act_record)
 
 @app.route('/p/<pid>/work',methods=['GET','POST'])
 def project_work(pid):
@@ -3328,14 +3336,29 @@ def resource_plan():
     days=[start+timedelta(days=i) for i in range(14)]
     calendar,forecast=[],[]
     loads=defaultdict(int)
+    capacity={}
+    try:
+        hours=int(request.args.get('hours',8))
+        risk=int(request.args.get('risk',5))
+        if not 1<=hours<=16 or not 0<=risk<=100:abort(400)
+    except ValueError:abort(400)
     with database() as db:
         for p in workspaces.projects_for(db):
+            cfg=rules.config(db)
+            prefs=rules.settings(db,p['id'])
+            holidays=source(db,'holidays.'+p['id'])
             people_by_id={r['id']:r['name'] for r in people(db,p['id'])}
             for r in entries(db,p['id'],'schedule',space='all'):
                 d=r['data']
                 if not d.get('start') or r['status']!='Published' or d.get('milestone') not in ('',None):continue
-                span=[day for day in days if d['start']<=str(day)<=(d.get('finish') or d['start'])]
+                cal=rules.calendar_for(cfg,prefs,r['partner'])
+                available=[day for day in days if rules.working(day,cal) and str(day) not in holidays]
+                span=[day for day in available if d['start']<=str(day)<=(d.get('finish') or d['start'])]
                 if not span:continue
+                if r['partner']:
+                    person=capacity.setdefault(r['partner'],dict(name=people_by_id.get(r['partner'],'Assigned'),days=set(),count=0))
+                    person['days'].update(available)
+                    person['count']+=len(span)
                 for day in span:
                     if r['partner']:loads[r['partner'],day]+=1
                 calendar.append((p,r,people_by_id.get(r['partner'],'Unassigned'),span))
@@ -3346,9 +3369,10 @@ def resource_plan():
                 revenue=None
                 if baseline:
                     revenue=baseline['data']['snapshot']['subtotal']+sum(r['data'].get('estimate_amount',0) for r in entries(db,p['id'],'change') if r['status']=='Accepted')
-                forecast.append((p,totals,projected,revenue))
+                exposed=sum(max(0,b['original']+b['changes']-b['actual']-b['open']) for _,b in budget)
+                forecast.append((p,totals,projected,revenue,projected+round(exposed*risk/100)))
     return render_template('resource_plan.html',start=start,days=days,calendar=calendar,loads=loads,
-                            forecast=forecast,before=start-timedelta(days=14),after=start+timedelta(days=14))
+                            forecast=forecast,capacity=capacity,hours=hours,risk=risk,before=start-timedelta(days=14),after=start+timedelta(days=14))
 
 from .private_demo import install
 install(app,new_project,issue_proposal,design_invoice)

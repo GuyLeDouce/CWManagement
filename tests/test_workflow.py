@@ -338,6 +338,69 @@ class PortalWorkflow(unittest.TestCase):
             issue_proposal(db,project,proposal,preview=True)
             self.assertEqual(proposal['data']['snapshot']['budget_groups'][0]['cost'],2100000)
 
+    def test_exchange_notes(self):
+        c,path,pid,users=self.build_trial('notesx')
+        url=path+'/exchange'
+        self.assertEqual(self.login('notesxclient@example.test').get(url).status_code,403)
+        with c.session_transaction() as s:author=s['uid']
+        form=dict(action='note',author=author,key='00000000-1111-2222-3333-444444444444',body='Install trim')
+        self.post(c,url,dict(form,author=users['trade']),403)
+        for _ in range(2):self.post(c,url,form,200)
+        with database() as db:self.assertEqual(len(entries(db,pid,'log')),1)
+        self.post(c,path+'/invoices?space=design',dict(kind="Design",title="Visit",amount="100",tax="13"))
+        register=c.get(url+'?export=invoices').data
+        self.assertIn(b'QB reference',register)
+        page=self.post(c,url,dict(action='compare',file=(io.BytesIO(register),'qb.csv')),200)
+        self.assertIn('Register ',page.text)
+        with database() as db:self.assertEqual(entries(db,pid,'invoice',space='design')[0]['status'],'Draft')
+        def send(data,code):
+            self.post(c,url,dict(action='chief',file=(io.BytesIO(data),'rows.csv')),code)
+        send(b'Room,Description,Quantity,Unit\nShop,Wood,5,EA',302)
+        send(b'Room,Description,Quantity,Unit\nShop,Wood,=5,EA',400)
+        self.assertIn('Shop · Wood',c.get(url).text)
+
+    def test_exchange_invite(self):
+        import re
+        from portal.domain import insert,entry
+        c,path,pid,users=self.build_trial('externalx')
+        with c.session_transaction() as s:author=s['uid']
+        with database(write=True) as db:
+            bid=insert(db,pid,'bid','Deck',author,status='Issued',partner=users['trade'],audience='assigned',data=dict(target=5678888))
+        def invite():
+            page=self.post(c,path+'/exchange',dict(action='invite',bid=bid),200)
+            return re.search(r'/invite/[\w-]+',page.text)[0]
+        guest=app.test_client()
+        old=invite()
+        link=invite()
+        self.assertEqual(guest.get(old).status_code,410)
+        page=guest.get(link)
+        self.assertIn('Deck',page.text)
+        self.assertNotIn('5678888',page.text)
+        self.post(guest,link,dict(quote_amount='0'),400)
+        self.post(guest,link,dict(quote_amount='123.45'),200)
+        self.post(guest,link,dict(quote_amount='1'),410)
+        with database() as db:self.assertEqual(entry(db,bid)['data']['quotes'][0]['amount'],12345)
+
+    def test_calendar_roundtrip(self):
+        import re
+        from portal.domain import insert,entry
+        c,path,pid,users=self.build_trial('datesx')
+        with c.session_transaction() as s:author=s['uid']
+        with database(write=True) as db:
+            task=insert(db,pid,'schedule','Delivery',author,status='Published',data=dict(start='2027-03-01',finish='2027-03-01'))
+        cal=c.get(path+'/work?tab=calendar').data
+        self.assertIn(task.encode(),cal)
+        url=path+'/exchange'
+        def send(raw,code=302):
+            self.post(c,url,dict(action='calendar',file=(io.BytesIO(raw),'dates.ics')),code)
+        send(b'bad',400)
+        send(cal.replace(b'20270302',b'20270305').replace(b'20270301',b'20270304'))
+        ver=re.search('name="version" value="(.*?)"',c.get(url).text)[1]
+        self.post(c,url,dict(action='dates',version='old'),409)
+        self.post(c,url,dict(action='dates',version=ver))
+        with database() as db:self.assertEqual(entry(db,task)['data']['start'],'2027-03-04')
+        self.assertEqual(c.get('/portfolio/plan?risk=105').status_code,400)
+
     def test_price_checker(self):
         import re
         from portal.price_checker import state,rate_options
@@ -366,6 +429,12 @@ class PortalWorkflow(unittest.TestCase):
             self.post(c,preview,dict(action='send',version=old),409)
             send.assert_called_once()
         quote=url+'?view=quote&id='+rid
+        import csv
+        out=io.StringIO()
+        template=list(csv.reader(io.StringIO(c.get(url+'?view=csv&id='+rid).text)))
+        template[1][-1]='12.50'
+        csv.writer(out).writerows(template)
+        self.assertIn('Apply 1 price',act(quote,'review',upload=(io.BytesIO(out.getvalue().encode()),'quote.csv')).text)
         values={'cost:bar10':'12.50','ref':'Q-123'}
         self.assertIn('Apply 1 price',act(quote,'review',**values).text)
         rates=act(quote,'apply',**values).location
@@ -1092,7 +1161,7 @@ class PortalWorkflow(unittest.TestCase):
         self.act(owner, pid, change, "issue")
         self.act(one, pid, change, "accept")
         self.act(owner, pid, spec, "release")
-        self.assertIn(b"Released", one.get(f"/p/{pid}/r/{spec}").data)
+        self.assertIn(b"Confirm payment",owner.get(f"/p/{pid}/r/{spec}").data)
         credit = self.add(owner, pid, "change", "Allowance credit", source="Client Requests",
                           estimate_amount="-200", tax="13")
         self.act(owner, pid, credit, "issue")
@@ -1127,6 +1196,12 @@ class PortalWorkflow(unittest.TestCase):
         self.act(owner, pid, monthly_id, "discard")
         revised_monthly = self.post(owner, f"/p/{pid}/invoices", {"kind": "Monthly", "billing_month": now()[:7]})
         self.assertNotEqual(monthly.location, revised_monthly.location)
+        for payment in ("451","452"):
+            self.post(owner,revised_monthly.location.replace("/r/","/invoices/")+"/reconcile",dict(reference="QB-SEL",amount="452",payments=payment))
+            self.act(owner,pid,spec,"release")
+            if payment=="451":
+                self.assertIn(b"Confirm payment",owner.get(f"/p/{pid}/r/{spec}").data)
+        self.assertIn(b"Released", one.get(f"/p/{pid}/r/{spec}").data)
         index = self.add(owner, pid, "plan", "Foundation plan", revision="A", sheet="A01",
                          audience="shared", upload=(io.BytesIO(b"%PDF-minimal"), "test.pdf"))
         self.assertEqual(trade.get(f"/p/{pid}/r/{index}/download").status_code, 404)
