@@ -48,6 +48,7 @@ def install(app,new_project,issue_proposal,design_invoice):
             type='Selection',room='Kitchen',category='Millwork',allowance=1200000,due=day(5),options=[
             dict(name='Natural maple',price=1180000,description='Matte clear finish',image=''),
             dict(name='White oak',price=1320000,description='Rift cut · warm finish',image='')],lines=[]))
+        insert(db,lake,'spec','Entry hardware',actor,status='Released',audience='client',data=dict(type='Selection',room='Foyer',category='Doors',allowance=42000,due=day(6),choice=0,chosen_by='Sample client',chosen_at=now(),options=[dict(name='Brushed nickel',price=42000,description='Lever set',image='')],lines=[]))
         insert(db,lake,'message','Site photos are ready',actor,status='Open',audience='shared',body='Review the new exterior photo in your gallery.')
         insert(db,lake,'inventory','Cedar posts',actor,status='Published',audience='internal',data=dict(quantity=8,unit='pieces',location='Rack B'))
         insert(db,lake,'todo','Confirm lighting layout',actor,status='Open',audience='internal',partner=users['pm']['id'],data={'due':day(-1)})

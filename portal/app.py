@@ -705,6 +705,8 @@ def form_record(pid, kind=None, identifier=None):
                                 first=row['data'] if row['data'].get('start') else payload
                                 payload['baseline']=[first.get('start') or '',first.get('finish') or first.get('start') or '']
                             rules.notify(db,pid,dict(row,title=title,data=payload),'change')
+                if row and kind=="po" and row["data"].get("selection_ref"):
+                    payload["selection_ref"]=row["data"]["selection_ref"]
                 if kind == "change" and payload.get("spec_id"):
                     linked = allowed_entry(db, pid, payload["spec_id"])
                     if linked["kind"] != "spec":
@@ -1102,6 +1104,9 @@ def act_record(db, project, row, action):
             raise ValueError("Enter a variance explanation before posting above the PO value.")
         data["variance"]=read_text("variance")
     if action == "issue":
+        if row["kind"]=="po" and data.get("selection_ref"):
+            if not connect.order_ready(db,pid,entry(db,data["selection_ref"],pid)):
+                raise ValueError("Recheck selection approval and payment before issuing.")
         if row["kind"]=="po" and data.get("bid_id"):
             bid=entry(db,data["bid_id"],pid)
             if bid["status"]!="Awarded" or bid["partner"]!=row["partner"] or bid["data"].get("purchase_order",row["id"])!=row["id"]:
@@ -3180,7 +3185,7 @@ def coordinate(pid):
 
 # Staff and client workspaces remain separate from contractual approval endpoints.
 from . import desk, connect
-connect.install(app,project_access,act_record)
+connect.install(app,project_access,act_record,store_asset)
 
 @app.route('/p/<pid>/work',methods=['GET','POST'])
 def project_work(pid):

@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cedar Winds · Field kit</title><link rel="stylesheet" href="/static/portal.css">
+<main><section class="card stack"><div class="cw-label">Cedar Winds Design-Build</div><h1>Field kit</h1>
+<p id="site">Open from Project exchange first.</p>
+<p>Bookmark this page on your private device. Notes and photos are stored locally until synced. Return here to retry after reconnecting.</p>
+<form id="journal" class="stack" method="post">
+<label>Entry<select name="kind"><option>Field note</option><option>Material request</option><option>Tool request</option><option>Safety observation</option></select></label>
+<label>Details<textarea required name="body" maxlength="5000"></textarea></label>
+<label>Site photo (optional) <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+<button class="btn" disabled>Save entry</button><output aria-live="polite"></output>
+<button type="button" class="btn secondary">Retry sync</button></form><a id="return">Return to project</a></section></main>
+<script defer src="/static/journal.js"></script></html>
