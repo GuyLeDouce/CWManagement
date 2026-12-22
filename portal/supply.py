@@ -370,17 +370,23 @@ def read_csv(columns):
 
 
 def review_lines(p, k, b):
-    rows = b.get("drafts") or b["alloc"] or [dict(line="", amount=b["amount"])]
+    rows, detected = bill_lines.split_tax(b.get("drafts") or b["alloc"])
+    tax = b.get("qb_tax", 0) + detected
+    rows = rows or [dict(line="", amount=b["amount"] - tax)]
     if any(row.get("pid", p.pid) not in p.projects for row in rows):
         return
     rows = bill_lines.suggest([dict(r) for r in rows], p.items)
-    p.current["review"] = dict(key=k, rows=rows, total=b["amount"], saved=b.get("reviewed", False))
+    p.current["review"] = dict(key=k, rows=rows, total=b["amount"], tax=tax, saved=b.get("reviewed", False))
     if request.method != "POST" or request.form.get("action") != "lines" + k:
         return
     p.form("lines" + k, "Review invoice lines", roles=ALLOC)
     need(len(request.form.getlist("invoice_project")) == 1 and "row_pid" not in request.form,
          "Choose one project for the entire bill.")
     target = choose("invoice_project", p.projects)
+    need(len(request.form.getlist("qb_tax")) <= 1)
+    if "qb_tax" in request.form:
+        tax = amt("qb_tax", True)
+    need(0 <= tax < b["amount"], "Check the tax amount against the supplier bill.")
     fields = ("line", "quantity", "rate", "amount", "code", "material", "po")
     data = [request.form.getlist("row_" + f) for f in fields]
     need(0 < len(data[0]) <= 500)
@@ -391,6 +397,7 @@ def review_lines(p, k, b):
         need(all(len(v) <= 1200 for v in row.values()))
         row["pid"] = target
         need(row["line"] and row["amount"])
+        need(not bill_lines.is_tax(row["line"]), "Enter sales tax once in the QuickBooks tax field.")
         row["amount"] = integer_money(row["amount"])
         need(row["amount"] != 0)
         if row["material"]:
@@ -410,12 +417,14 @@ def review_lines(p, k, b):
             )
         result.append(row)
     if confirm:
-        need(sum(r["amount"] for r in result) == b["amount"], "Line amounts must equal the invoice total.")
+        need(sum(r["amount"] for r in result) + tax == b["amount"],
+             "The pre-tax lines plus QuickBooks tax must match the original invoice.")
     b.setdefault("line_versions", []).append(
         dict(
             **stamp("Confirmed lines" if confirm else "Saved draft"),
             before=b.get("drafts") or b["alloc"],
             after=result,
+            previous_tax=b.get("qb_tax",0), qb_tax=tax,
         )
     )
     if target != b["pid"]:
@@ -425,6 +434,7 @@ def review_lines(p, k, b):
     p.anchor = "bill-" + k
     b.update(
         pid=target,
+        qb_tax=tax,
         drafts=[] if confirm else result,
         alloc=result if confirm else [],
         reviewed=True,
@@ -463,7 +473,7 @@ def bills(p):
         except ValueError:
             abort(400, "Upload one invoice at a time.")
         text = (content + "\n" + text).strip()
-        drafts = bill_lines.parse(content) or bill_lines.parse(text)
+        drafts, tax = bill_lines.split_tax(bill_lines.parse(content) or bill_lines.parse(text))
         m = s["maps"].get(norm(vendor), {})
         if not m.get("active"):
             m = {}
@@ -480,6 +490,8 @@ def bills(p):
                 if total_match:
                     parsed["amount"] = total_match[1].replace(",", "")
 
+        if not tax and re.fullmatch(r"\d+(?:\.\d{1,2})?",parsed.get("tax","")):
+            tax = integer_money(parsed["tax"])
         ref = val("ref", parsed.get("ref", ""))
         amount = integer_money(val("amount", parsed.get("amount", "0")))
         need(ref and amount > 0, "Enter a reference and positive total or attach a readable invoice.")
@@ -515,6 +527,7 @@ def bills(p):
             created=now(),
             mapped=bool(m),
             drafts=drafts,
+            qb_tax=tax if 0 <= tax < amount else 0,
         )
     if partner:
         for b in s["bills"].values():
@@ -663,7 +676,13 @@ def bills(p):
                 p.line("Material Item", a["material"])
         for h in b["history"]:
             p.line(h["at"][:10], h["by"], h["action"])
-        remaining = b["amount"] - sum(a["amount"] for a in b["alloc"])
+        remaining = b["amount"] - b.get("qb_tax", 0) - sum(a["amount"] for a in b["alloc"])
+        if not editable and b.get("qb_tax"):
+            p.line("Pre-tax " + money(b["amount"] - b["qb_tax"]), "QuickBooks tax " + money(b["qb_tax"]))
+        if not b.get("posted") and (b.get("qb_tax",0) >= b["amount"] or any(
+                bill_lines.is_tax(a["line"]) for a in b["alloc"])):
+            remaining = b["amount"]
+            p.line("Reconfirm the pre-tax lines before posting.")
         if (
             not b.get("posted")
             and not b["paid"]
@@ -787,6 +806,7 @@ def bills(p):
             b["history"].append(stamp(decision + " " + reason))
         if (
             b["approved"] == b["amount"]
+            and not remaining
             and not b.get("posted")
             and p.form("post" + k, "Confirm QuickBooks posting", [("qb", "Posted QuickBooks reference")], FM)
         ):

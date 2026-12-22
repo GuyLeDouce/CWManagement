@@ -71,3 +71,6 @@
 .ap-row:has([aria-expanded=true]) [name=row_quantity]{grid-area:4/1}
 .ap-row:has([aria-expanded=true]) [name=row_rate]{grid-area:4/2/5/4}
 }
+.supply .ap-tools .ap-tax{display:flex;align-items:center;color:#526761;font-size:13px;gap:6px}
+.supply .ap-tax input{width:94px;font-size:13px;text-align:right;padding:6px;border-color:#d7e3dc;appearance:textfield}
+.ap-tax input::-webkit-inner-spin-button{appearance:none}

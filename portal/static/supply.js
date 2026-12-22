@@ -24,8 +24,11 @@ for (const form of document.querySelectorAll('.ap-lines')) {
       if (!amount || !input('code').value.trim()) ready=false
       sum+=amount
     })
-    const diff=Number(form.dataset.total)-sum
-    out.textContent=cad(sum)+' of '+cad(form.dataset.total)+(diff?' · '+cad(Math.abs(diff))+(diff>0?' remaining':' over'):(ready?' · Balanced':' · Assign missing codes'))
+    const tax=Math.round(Number(form.elements.qb_tax.value)*100)
+    const net=Number(form.dataset.total)-tax
+    if(tax<0 || net<=0) ready=false
+    const diff=net-sum
+    out.textContent='Pre-tax '+cad(sum)+' · Total '+cad(form.dataset.total)+(diff?' · '+cad(Math.abs(diff))+(diff>0?' remaining':' over'):(ready?' · Balanced':' · Assign missing codes'))
     out.classList.toggle('warn',!!diff||!ready)
     confirm.disabled=!!diff||!ready
   }

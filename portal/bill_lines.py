@@ -131,7 +131,7 @@ def parse(text):
     for raw in text.splitlines():
         raw = raw.strip()[:1200]
         if not raw or re.match(
-            r"(?i)^(?:grand total|sub[ -]?total|total|balance|amount due|invoice|date|payment|page)\b", raw
+            r"(?i)^(?:grand total|sub[ -]?total|total(?!\s+(?:tax|hst|gst|pst|qst|sales tax))|balance|amount due|invoice|date|payment|page)\b", raw
         ):
             continue
         sep = next((x for x in ("\t", "|", ",") if raw.count(x) >= 2), None)
@@ -193,3 +193,22 @@ def suggest(rows, options):
         if len(hits) == 1 and "material" not in row:
             row.update(material=hits[0], code=options[hits[0]]["code"])
     return rows
+
+
+def is_tax(description):
+    """Treat only standalone sales-tax labels as invoice-level amounts."""
+    name = description.strip(" :\t")
+    return bool(re.fullmatch(
+        r"(?:total\s+)?(?:[hgpq]\.?s\.?t\.?|gst\s*/\s*hst|sales tax|tax|harmonized sales tax)"
+        r"(?:\s*\(?\s*@?\s*\d{1,2}(?:\.\d+)?\s*%\s*\)?)?",
+        name, re.I))
+
+
+def split_tax(rows):
+    costs, tax = [], 0
+    for row in rows:
+        if is_tax(row["line"]):
+            tax += row["amount"]
+        else:
+            costs.append(row)
+    return costs, tax

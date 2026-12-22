@@ -77,26 +77,30 @@ class SupplyChecks(unittest.TestCase):
         )
         k, b = next((k, b) for k, b in self.state()["bills"].items() if b["pid"] == self.pid)
         self.assertEqual(b["ref"], "HT-012")
-        self.assertEqual([r["amount"] for r in b["drafts"]], [2000, 500, 325])
+        self.assertEqual([r["amount"] for r in b["drafts"]], [2000, 500])
+        self.assertEqual((b["amount"],b["qb_tax"]),(2825,325))
         self.assertFalse(b["alloc"])
         action = "lines" + k
         fields = dict(
-            row_line=["Wire", "Delivery", "HST"],
-            row_amount=["20", "5", "3.25"],
+            row_line=["Wire", "Delivery"],
+            row_amount=["20", "5"], qb_tax="3.25",
             invoice_project=self.pid,
-            row_rate=["10", "", ""],
-            row_quantity=["2", "", ""],
-            row_code=["0400 Foundation", "Delivery", "HST"],
-            row_material=["Rebar tie wire · ROLL", "", ""],
-            row_po=[""] * 3,
+            row_rate=["10", ""],
+            row_quantity=["2", ""],
+            row_code=["0400 Foundation", "Delivery"],
+            row_material=["Rebar tie wire · ROLL", ""],
+            row_po=[""] * 2,
             intent="confirm",
         )
         self.go("Bills", action, "admin", 403, **fields)
+        for invalid in ("0", "-1", "28.25", "3.24"):
+            self.go("Bills", action, "pm", 400, **(fields | dict(qb_tax=invalid)))
+        self.go("Bills", action, "pm", 400, **(fields | dict(row_line=["Wire","HST"])))
         self.go("Bills", action, "pm", 400, **fields, row_pid=[self.pid, "another", self.pid])
         self.go("Bills", action, "pm", 400, **(fields | dict(invoice_project="unassigned")))
         self.go("Bills", action, "pm", 400, **(fields | dict(invoice_project=[self.pid,self.pid])))
-        self.go("Bills", action, "pm", 400, **(fields | dict(row_amount=["19", "5", "3.25"])))
-        self.go("Bills", action, "pm", 400, **(fields | dict(row_code=["", "Delivery", "HST"])))
+        self.go("Bills", action, "pm", 400, **(fields | dict(row_amount=["19", "5"])))
+        self.go("Bills", action, "pm", 400, **(fields | dict(row_code=["", "Delivery"])))
         self.go("Bills", action, "pm", **(fields | dict(intent="save")))
         self.assertFalse(self.state()["bills"][k]["alloc"])
         self.go("Bills", "approve" + k, "finance", 403, choice="Full override", reason="testing")
@@ -105,9 +109,12 @@ class SupplyChecks(unittest.TestCase):
         self.go("Bills", "approve" + k, choice="Approve verified portion")
         self.go("Bills", action, "pm", 403, **fields)
         self.go("Bills", "post" + k, qb=self.tag)
+        self.assertEqual(self.state()["bills"][k]["approved"],2825)
+        self.go("Payments","paid"+k,amount="28.25",qb=self.tag)
+        self.assertEqual(self.state()["bills"][k]["paid"],2825)
         with database() as db:
             posted = entries(db, self.pid, "bill")
-            self.assertEqual(sum(r["data"]["amount"] for r in posted), 2825)
+            self.assertEqual(sum(r["data"]["amount"] for r in posted), 2500)
             self.assertIn("mi:wire", [r["data"]["catalog_id"] for r in posted])
 
     def test_move_whole_bill(self):
@@ -305,6 +312,12 @@ class SupplyChecks(unittest.TestCase):
 
 
 class Logic(unittest.TestCase):
+    def test_tax_labels(self):
+        for label in ["HST", "H.S.T.", "GST/HST", "Tax", "Sales tax", "HST (13%)", "PST 7%"]:
+            self.assertTrue(s.bill_lines.is_tax(label))
+        for label in ["HST registration", "Tax preparation", "Taxable lumber", "Delivery"]:
+            self.assertFalse(s.bill_lines.is_tax(label))
+
     def test_trends(self):
         def stats(data):
             return s.trend([dict(plan=100, used=u, excluded=False) for u in data])

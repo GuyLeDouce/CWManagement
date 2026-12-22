@@ -25,7 +25,7 @@
 </div>
 {% endfor %}
 </div>
-<div class="ap-tools"><button type="button" data-add>+ Add line</button><output aria-live="polite"></output></div>
+<div class="ap-tools"><button type="button" data-add>+ Add line</button><label class="ap-tax">Tax · QuickBooks $<input type="number" step=".01" min="0" required name="qb_tax" value="{{ '%.2f'|format(review.tax/100) }}"></label><output aria-live="polite"></output></div>
 <div class="ap-tools ap-buttons"><button name="intent" value="save">Save draft</button><button class="btn" name="intent" value="confirm">Confirm allocations</button></div>
 </form>
 </details>
