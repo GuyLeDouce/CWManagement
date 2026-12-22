@@ -130,10 +130,10 @@ FIELDS = {
     "inventory": [field("quantity", "Quantity on hand", "integer"), field("unit", "Unit"), field("location", "Storage location")],
 }
 
-DESIGN_OUTLINE = """01 Signing authorizes the site visit only. Preliminary design requires separate approval.
-02 In-person site visit and information gathering
-03 Preliminary design and budget presentation, payable in full after separate approval and before design starts.
-04 Design review and budget impact
-05 Up to three design revisions included. Extra work requires separate approval.
-06 Final design presentation and sign-off
-07 Construction OFC preparation and review"""
+DESIGN_OUTLINE = """We start with an in-person visit to your property to discuss your goals, walk the site and gather information for the design.
+
+If you choose to continue after the visit, we’ll prepare a preliminary design and budget estimate. We’ll meet with you to review the design and discuss how changes affect the budget.
+
+The design fee includes up to three revisions. We’ll ask for your approval before doing any additional work. After you sign off on the final design, we’ll prepare and review the construction Opinion of Forecasted Costs with you.
+
+The additional design fee is payable in full after you approve that stage and before design begins."""

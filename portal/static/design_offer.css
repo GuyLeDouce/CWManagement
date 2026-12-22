@@ -1,0 +1,28 @@
+.offer{max-width:790px;margin:clamp(16px,4vh,42px) auto 50px;color:var(--deep);overflow-wrap:anywhere}
+.offer h1{font-size:clamp(28px,3.3vw,40px);letter-spacing:-.035em;margin:6px 0}
+.offer header p{margin:5px 0;color:#506760}
+.offer .fee-editor{padding:clamp(14px,2vw,24px);border-radius:15px;margin:22px 0 16px}
+.offer .fee-editor label{font-size:14px}
+.offer .fee-editor input[type=number]{font-size:19px;font-variant-numeric:tabular-nums;background:white}
+.offer .checkbox{margin-top:14px;display:flex;align-items:center;gap:8px}
+.offer .fee-editor output{font-weight:500;font-size:14px}
+.offer-actions,.offer summary,.offer footer{display:flex;align-items:center;gap:16px}
+.offer-actions{margin:0 0 24px}
+.offer small,.offer footer{font-size:13px;color:#536b63;line-height:1.45;font-weight:400}
+.offer details{border-top:1px solid #d1dfd9}
+.offer summary{cursor:pointer;min-height:50px;font-weight:600;gap:8px}
+.offer summary small{margin-left:auto;text-align:right}
+.offer summary:before{content:'+';font-size:19px;width:18px;color:#557e6f}
+.offer details[open]>summary:before{content:'−'}
+.offer details>div{padding:6px 0 20px}
+.offer footer{border-top:1px solid #d1dfd9;justify-content:space-between;flex-wrap:wrap;padding:12px 0}
+.offer footer details{border:none}
+.offer footer a{display:block;padding:5px 0}
+.offer footer summary{min-height:28px}
+.offer .pair>*{min-width:0}
+@media(max-width:600px){.offer .pair{display:grid;grid-template-columns:1fr;gap:12px}.offer-actions{display:grid;gap:8px}.offer small br{display:none}.offer-actions small{text-align:center}.offer .fee-editor{margin-top:14px}.offer summary small{font-size:12px}}
+.offer input:not([type=checkbox]),.offer textarea,.offer select{font-family:inherit;box-sizing:border-box;width:100%;min-width:0;color:inherit;padding:10px 12px;border:1px solid #b7cdc6;border-radius:8px;background:#fff}
+.offer textarea{line-height:1.5}
+.offer .offer-actions button{justify-self:stretch}
+.evening .offer,.evening .offer header p,.evening .offer small{color:#d5eae4}
+.evening .offer .fee-editor,.evening .offer .fee-editor output{background:#174247;color:#e2f1eb}

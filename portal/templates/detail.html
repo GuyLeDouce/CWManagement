@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% set focused_design=row.kind=='proposal' and row.data.type=='Design Services Proposal' %}
 {% block body %}
 <div class="page-head"><div><div class="breadcrumb"><a href="{{ url_for('module',pid=project.id,kind=row.kind) }}">{{ labels[row.kind] }}</a></div><h1>{{ row.title }}</h1><div class="detail-meta"><span class="status">{{ row.status }}</span><span>Added by {{ author }} · {{ row.created[:10] }}</span></div></div>
-<div class="buttons">{% if is_management and row.kind=='spec' and row.status=='Draft' and not row.data.tm %}<a class="btn secondary" href="{{ url_for('remove_scope',pid=project.id,item=row.id) }}">Remove from project</a>{% endif %}{% if row.kind=='proposal' and row.status=='Draft' and is_management %}<a class="btn" target="_blank" href="{{ url_for('download',pid=project.id,identifier=row.id) }}">Preview PDF</a>{% elif row.kind in ['plan','file'] %}<a class="btn secondary" target="_blank" href="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}">Open file</a>{% endif %}{% if can_edit %}<a class="btn secondary" href="{{ url_for('form_record',pid=project.id,identifier=row.id) }}">Edit record</a>{% endif %}{% if row.kind in ['file','photo','plan'] or (row.kind == 'proposal' and row.data.get('snapshot')) %}<a class="btn" href="{{ url_for('download',pid=project.id,identifier=row.id) }}">Download{{ ' PDF' if row.kind == 'proposal' else '' }}</a>{% endif %}</div></div>
+<div class="buttons">{% if is_management and row.kind=='spec' and row.status=='Draft' and not row.data.tm %}<a class="btn secondary" href="{{ url_for('remove_scope',pid=project.id,item=row.id) }}">Remove from project</a>{% endif %}{% if row.kind=='proposal' and row.status=='Draft' and is_management %}<a class="btn" target="_blank" href="{{ url_for('download',pid=project.id,identifier=row.id) }}">Preview PDF</a>{% elif row.kind in ['plan','file'] %}<a class="btn secondary" target="_blank" href="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}">Open file</a>{% endif %}{% if can_edit %}<a class="btn secondary" href="{{ url_for('form_record',pid=project.id,identifier=row.id) }}">{{ 'Edit proposal' if focused_design else 'Edit record' }}</a>{% endif %}{% if row.kind in ['file','photo','plan'] or (row.kind == 'proposal' and row.data.get('snapshot')) %}<a class="btn" href="{{ url_for('download',pid=project.id,identifier=row.id) }}">Download{{ ' PDF' if row.kind == 'proposal' else '' }}</a>{% endif %}</div></div>
 <div class="dashboard-grid detail-grid">
 <section class="card">
 {% if row.kind=='log' %}{% for key,label in [('crew','Team'),('trades','Trades'),('deliveries','Deliveries'),('inspection','Inspections'),('delays','Delays'),('next','Next')] if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span>{{ row.data[key] }}</div>{% endfor %}{% endif %}
-{% if row.kind=='change' and row.data.approvals %}<p>{{ row.data.approvals|length }} of {{ row.data.required_approvals }} approvals recorded</p>{% endif %}{% if row.body %}<div class="prose">{{ row.body }}</div>{% endif %}
+{% if row.kind=='change' and row.data.approvals %}<p>{{ row.data.approvals|length }} of {{ row.data.required_approvals }} approvals recorded</p>{% endif %}{% if row.body %}<div class="prose">{{ (row.data.get('snapshot') or preview_info or row).body if focused_design else row.body }}</div>{% endif %}
 {% if assigned %}<div class="label-pair"><span>Assigned to</span><strong>{{ assigned.name }}</strong></div>{% endif %}
 {% if row.kind == 'photo' %}{% if row.data.get('media','').startswith('video') %}<video class="viewer" controls preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img class="viewer" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}">{% endif %}{% endif %}
 {% if row.kind == 'spec' %}
@@ -23,9 +24,11 @@
 {% if row.kind == 'estimate' or (row.kind == 'spec' and is_management) %}{% if row.data.get('lines') %}<h3>Internal cost lines</h3><div class="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit cost</th><th>Cost</th></tr></thead><tbody>{% for line in row.data.lines %}<tr><td>{{ line.name }}</td><td>{{ line.quantity }}</td><td>{{ money(line.price) }}</td><td>{{ money(line.total) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}{% if row.kind == 'estimate' %}<div class="label-pair"><span>Cost / client price</span><strong>{{ money(row.data.cost) }} / {{ money(row.data.sell) }}</strong></div>{% endif %}{% endif %}
 {% if row.kind == 'proposal' %}
 {% set snap = row.data.get('snapshot') %}
-<div class="label-pair"><span>Proposal type</span><strong>{{ row.data.type }}</strong></div>
+{% if focused_design and preview_info %}{% set snap=preview_info %}{% endif %}
+{% if focused_design %}{% if snap %}<div class="cw-label">{{ 'Internal draft' if snap.preview else 'Prepared for' }}</div><h2>{{ snap.recipient or ('Assign a client before issuing' if snap.preview else snap.project_name) }}</h2><p>{{ snap.project_name }}{% if snap.address %} · {{ snap.address }}{% endif %}{% if snap.due %} · Respond by {{ snap.due }}{% endif %}</p>{% endif %}
+{% else %}<div class="label-pair"><span>Proposal type</span><strong>{{ row.data.type }}</strong></div>{% endif %}
 {% if preview_error %}<p class="notice">{{ preview_error }}</p>{% endif %}
-{% if preview_info %}<h3>Draft pricing · {{ preview_info.specs|length }} scope items</h3>
+{% if preview_info and not focused_design %}<h3>Draft pricing · {{ preview_info.specs|length }} scope items</h3>
 {% for category,total in preview_info.categories %}<div class="label-pair"><span>{{ category }}</span><strong>{{ money(total) }}</strong></div>{% endfor %}
 <div class="label-pair"><span>Included allowances</span><strong>{{ money(preview_info.specs|sum(attribute='allowance')) }}</strong></div>
 <div class="label-pair"><span>HST</span><strong>{{ money(preview_info.tax) }}</strong></div>
@@ -39,7 +42,7 @@
 <strong>Additional {{ money(offer.continuation) }}</strong> before tax
 <p>After the visit you may proceed, request discussion or decline without further obligation.</p>
 <p>Both stages if accepted · {{ money(site+offer.continuation) }} before tax</p>
-{% if snap %}<p>Additional tax on stage two · {{ money(snap.continuation_tax) }}</p>{% endif %}</div>{% endif %}
+{% if snap %}<p>Optional design including tax · {{ money(offer.continuation+snap.continuation_tax) }}</p>{% endif %}</div>{% endif %}
 {% if row.status=='Signed' %}<a class="btn" href="{{ url_for('design_steps',pid=project.id) }}">Visit &amp; design decision →</a>{% endif %}{% endif %}
 {% if snap %}
 {% for key,label in [('vision','Project brief'),('sections','Scope and service outline'),('homework','Client actions and documentation'),('conditions','Conditions and exclusions')] if snap.get(key) %}<h3>{{ label }}</h3><div class="prose">{{ snap[key] }}</div>{% endfor %}

@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% from "fields.html" import input_field with context %}
+{% set focused_design=true %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='design_offer.css') }}">
+{% set d=row.data if row else default %}
+{% set title=row.title if row else 'Design Services Proposal' %}
+<section class="offer">
+<header><div class="cw-label">{{ project.name }} &nbsp; / &nbsp; {{ 'Edit draft' if row else 'New proposal' }}</div>
+<h1>Design services</h1>
+<p>For <strong>{{ recipient or 'Client to be assigned' }}</strong>{% if project.address %} &nbsp;·&nbsp; {{ project.address }}{% endif %}</p>
+{% if not recipient %}<p>You can save a draft now. Add a client in project settings before issuing.</p>{% endif %}
+{% if existing %}<p>Already {{ existing.status|lower }} · {% include 'design_shortcut.html' %}</p>{% endif %}</header>
+<form method="post" id="offer-form">
+{{ shield() }}
+<input type="hidden" name="type" value="Design Services Proposal">
+{% if not row %}<input type="hidden" name="design_token" value="{{ token }}">{% endif %}
+<section class="fee-editor">
+<div class="pair">{% for key,label in [('fee','1 · In-person site visit'),('continuation','2 · Additional design services')] %}
+<label>{{ label }} ($ before tax)<input type="number" step=".01" min="0" name="{{ key }}" required value="{{ '%.2f'|format(d.get(key,default[key])/100) }}"></label>{% endfor %}</div>
+<label class="checkbox"><input type="checkbox" name="waive_visit" value="yes">Waive the site visit fee</label><output aria-live="polite"></output>
+</section>
+<div class="offer-actions"><button class="btn">{{ 'Save changes' if row else 'Create draft' }} &amp; review →</button><small>Only the visit is authorized at signing. <br>Nothing is sent when you save.</small></div>
+<details {{ 'open' if selected }}>
+<summary>{{ selected.title if selected else 'Proposal wording' }}<small>{{ 'Review template' if selected else 'Review or customize' }}</small></summary>
+<div class="stack">
+<label>Title<input name="title" required maxlength="180" value="{{ title }}"></label>
+<label>Introduction<textarea name="body" rows="2">{{ row.body if row else '' }}</textarea></label>
+{% for key,label,mode,choices in fields if key in ('vision','sections','homework','conditions') %}
+<label>{{ label }}<textarea rows="{{ 8 if key=='sections' else 2 }}" name="{{ key }}">{{ d.get(key) or '' }}</textarea></label>{% endfor %}
+</div>
+</details>
+<details><summary>Approval &amp; timing<small>{{ d.get('signatures',1) }} signature{{ 's' if d.get('signatures',1)!=1 }} · {{ '%g'|format(d.get('tax',1300)/100) }}% HST</small></summary>
+<div class="pair"><label>Required signatures<input type="number" min="1" required name="signatures" value="{{ d.get('signatures',1) }}"></label>
+<label>HST (%)<input type="number" name="tax" min="0" max="100" step=".01" required value="{{ d.get('tax',1300)/100 }}"></label>
+<label>Respond by (optional)<input type="date" name="due" value="{{ d.get('due') or '' }}"></label></div></details>
+<details><summary>Project references<small>Optional</small></summary><div class="stack">
+{% for key,label,mode,choices in fields if key in ('drawing_ids','estimate_ids','spec_ids') %}{{ input_field(key,label,mode,choices,d.get(key),options) }}{% endfor %}
+<div class="buttons"><button type="button" class="btn secondary" data-all="estimate_ids">Select all estimate groups</button><button type="button" class="btn secondary" data-all="spec_ids">Select all scope</button></div></div></details>
+</form>
+{% if not row %}<footer>
+{% if templates %}<details><summary>Other templates</summary>
+<a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design') }}">Cedar Winds standard</a>
+{% for item in templates %}<a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design',template=item.id) }}">{{ item.title }}</a>{% endfor %}</details>{% endif %}
+<a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design',mode='signoff') }}">Prepare final design sign-off instead →</a></footer>{% endif %}
+</section>
+<script defer src="{{ url_for('static',filename='design_offer.js') }}"></script>
+{% endblock %}

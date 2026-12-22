@@ -6,7 +6,7 @@
 {% if staff and g.user.role in ['owner','operations','pm','finance'] and not flow.invoice %}
 <section class="card"><form method="post" class="pair">{{ token() }}<label>Primary decision-maker<select name="primary" required><option value="">Choose a client</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if primary==c.id }}>{{ c.name }}</option>{% endfor %}</select></label><button class="btn secondary" name="action" value="primary">Save decision-maker</button></form></section>{% endif %}
 <section class="card"><h2>1 · In-person site visit</h2>
-{% if not proposal %}<p>Awaiting signed Design Services Proposal.</p>{% if staff %}<a class="btn" href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design') }}">Prepare design proposal</a>{% endif %}<p></p>
+{% if not proposal %}<p>Awaiting signed Design Services Proposal.</p>{% if staff %}{% include 'design_shortcut.html' %}{% endif %}<p></p>
 {% elif not released %}<p>Awaiting site visit payment confirmation.</p>
 {% if g.user.role in ['owner','operations'] %}<form method="post" class="stack">{{ token() }}<label>Reason for releasing the visit before payment<input required name="reason"></label><button class="btn secondary" name="action" value="override">Authorize exception</button></form>{% endif %}
 {% elif flow.completed %}<p>Completed {{ flow.completed[:10] }}</p>
@@ -35,7 +35,7 @@
 {% if flow.response %}<p>Client message · {{ flow.response }}</p>{% endif %}
 {% if staff and flow.get('status','Draft') in ['Draft','Discussion'] %}
 <form class="stack" method="post">{{ token() }}
-{% for k,l in [('summary','Introduction and shared visit summary'),('scope','Design scope'),('timeline','Anticipated timeline'),('terms','Terms and conditions')] %}<label>{{ l }}<textarea name="{{ k }}">{{ flow.get(k,'') }}</textarea></label>{% endfor %}
+{% for k,l in [('summary','Introduction and shared visit summary'),('scope','Design scope'),('timeline','Anticipated timeline'),('terms','Terms and conditions')] %}<label>{{ l }}<textarea name="{{ k }}">{{ flow.get(k,(quote.get('sections') or '') if k=='scope' else (quote.get('conditions') or '') if k=='terms' else '') }}</textarea></label>{% endfor %}
 <div class="two-col">{% for k,label,v in [('fee','Additional fee before tax ($)',quoted),('tax','Tax (%)',quote.tax_rate),('hourly','Additional revisions ($/hour)',25000)] %}
 <label>{{ label }}<input required type="number" step=".01" min="0" name="{{ k }}" {{ 'readonly' if quote.continuation is defined and k in ['fee','tax'] }} value="{{ (v if quote.continuation is defined and k in ['fee','tax'] else flow.get(k,v))/100 }}"></label>{% endfor %}
 <label>Included revisions<input type="number" min="0" required name="included" value="{{ flow.get('included',3) }}"></label></div>

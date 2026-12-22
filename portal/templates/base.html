@@ -73,7 +73,7 @@
 {% endfor %}
 {% if 'warranty' in role_tabs(g.user.role) %}<a class="{{ 'current' if kind=='warranty' }}" href="{{ url_for('module',pid=project.id,kind='warranty') }}">Warranty</a>{% endif %}
 </nav><button data-show="tools" class="cw-more">Project tools ☰</button></div>
-{% if not overview and kind!='warranty' and role in ['owner','operations','pm','finance'] %}
+{% if not focused_design and not overview and kind!='warranty' and role in ['owner','operations','pm','finance'] %}
 {% if g.space=='build' %}
 {% set flow=[('build_stages','Stages'),('plan_takeoff','Takeoff'),('room_home','Rooms'),('build_guide','Builder'),('footing_takeoff','Footings'),('tm_allowances','Allowances'),('worksheet','Worksheet'),('pricing_pack','Pricing'),('ofc_workspace','OFC review')] %}
 <details class="cw-flow" {{ 'open' if request.endpoint in flow|map(attribute=0)|list or request.endpoint=='project_home' }}>
@@ -81,6 +81,7 @@
 {% else %}<div class="cw-links"><a href="{{ url_for('design_steps',pid=project.id) }}">Design steps</a>{% for item in ['proposal','estimate','schedule','invoice'] %}<a href="{{ url_for('module',pid=project.id,kind=item) }}">{{ labels[item] }}</a>{% endfor %}</div>{% endif %}
 {% endif %}
 {% endif %}
+{% if not focused_design %}
 {% if project and g.user and g.user.role not in ['client','vendor','trade'] %}<div class="desk-nav"><a href="{{ url_for('exchange',pid=project.id) }}">Project exchange</a>{% if g.user.role in ['owner','operations','pm','finance'] %}<a href="{{ url_for('controls',pid=project.id) }}">Financial controls</a>{% endif %}</div>{% endif %}
 {% if project and g.user and request.endpoint!='operations_hub' %}<div class="desk-nav">
 
@@ -88,7 +89,7 @@
 {% if role in ['client','owner','operations','admin','finance','pm'] %}<a href="{{ url_for('operations_hub',pid=project.id,tab='Service') }}">{{ 'Request service' if role=='client' else 'Service orders' }}</a><a href="{{ url_for('operations_hub',pid=project.id,tab='Home') }}">{{ 'Homeowner Portal' if project.phase in ['Handover','Warranty','Complete'] else 'Home records' }}</a>{% endif %}
 </div>{% endif %}
 {% if project and g.user and g.user.role!='client' and g.space!='design' %}<div class="desk-nav"><a href="{{ url_for('supply',pid=project.id) }}">{{ 'Submit bill' if g.user.role in ['vendor','trade'] else 'Purchasing & costs' }}</a></div>{% endif %}
-{% if g.guest %}<div class="cw-label">Guest · view only</div>{% endif %}{% block body %}{% endblock %}
+{% endif %}{% if g.guest %}<div class="cw-label">Guest · view only</div>{% endif %}{% block body %}{% endblock %}
 </main></div>
 {% if g.user %}<nav class="cw-dock"><a href="{{ url_for('portfolio',list=1) }}">{{ icon('home') }}Projects</a>
 {% if project %}<a href="{{ url_for('project_home',pid=project.id,space='all') }}">{{ icon('plan') }}Overview</a>

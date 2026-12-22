@@ -210,6 +210,11 @@ def read_decimal(raw):
     except (InvalidOperation, ValueError):
         raise ValueError("Enter a valid quantity.")
 
+def design_agreement(db,pid):
+    proposals=[r for r in entries(db,pid,"proposal",space="design")
+               if r["data"].get("type")=="Design Services Proposal"]
+    return next((r for status in ("Draft","Issued","Signed") for r in proposals if r["status"]==status),None)
+
 def design_rates(db):
     return source(db,"design_rates") or {"fee":150000,"continuation":850000}
 
@@ -425,13 +430,14 @@ def project_home(pid):
                          and r["data"].get("milestone") in (None,"")),key=lambda r:r["data"].get("start") or "9999")
         panel=desk.project_data(db,project,rows)
         design_stage=rooms.get(db,pid).get('design_flow',{}).get('status') if role in MANAGEMENT|{'client'} else None
+        agreement=design_agreement(db,pid) if may_create(role,"proposal") and (project["phase"]=="Design" or g.space=="design") else None
         actions=workspaces.priorities(rows)
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
         photos = [row for row in rows if row["kind"] == "photo"][:4]
         combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
+    return render_template("home.html", agreement=agreement,can_design=may_create(role,"proposal"),panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
                            stock=[r for r in rows if r["kind"]=="inventory"][:5],partner_records=[r for r in rows if r["kind"] in {"bid","po"}][:8],overview=overview,cover=workspaces.cover(rows),shortcuts=workspaces.shortcuts(pid),
                            today=now()[:10],
                            actions=actions, updates=updates, photos=photos,
@@ -673,9 +679,16 @@ def form_record(pid, kind=None, identifier=None):
             if parent and kind not in {"file", "photo"}:
                 abort(400)
             if request.method == "POST":
+                token=read_text("design_token")
+                if token and kind=="proposal" and g.space=="design" and not row:
+                    existing=next((r for r in entries(db,pid,"proposal") if r["data"].get("design_token")==token and r["author"]==g.user["id"]),None)
+                    if existing:
+                        return redirect(url_for("detail",pid=pid,identifier=existing["id"]))
                 title = read_title()
                 body = read_text("body")
                 payload = read_fields(db, kind, pid, row["data"] if row else None)
+                if token and kind=="proposal" and g.space=="design" and not row:
+                    payload["design_token"]=token
                 if kind=="log" and "suggestion" in request.form:
                     task=read_text("task")
                     value=read_text("suggestion")
@@ -805,6 +818,14 @@ def form_record(pid, kind=None, identifier=None):
                            conditions=selected_template["body"], type="Opinion of Forecasted Costs" if ofc else "Design Services Proposal")
         if kind=="proposal" and g.space=="design":
             default.update(design_rates(db))
+            quick=(row["data"].get("type")=="Design Services Proposal" if row else request.args.get("mode")!="signoff")
+            if quick:
+                names=", ".join(c["name"] for c in decision_clients(db,pid))
+                return render_template("design_offer.html",project=project,kind=kind,row=row,default=default,
+                    options=options,fields=fields_for(kind),templates=templates,selected=selected_template,
+                    recipient=names,token=uid(),existing=None if row else design_agreement(db,pid))
+            default.update(type="Final Design Sign-off",sections="")
+            templates=[]
     if role == "client" and kind == "todo":
         members = [member for member in members if member["id"] == g.user["id"] or member["role"] in MANAGEMENT]
     if role not in MANAGEMENT and not (role == "client" and kind == "todo"):
@@ -813,6 +834,8 @@ def form_record(pid, kind=None, identifier=None):
     if kind=="spec" and row and row["data"].get("linked_estimate"):
         form_fields=[f for f in form_fields if f[0] not in {"lines","allowance"}]
     if kind == "proposal":
+        if g.space=="design":
+            form_fields=[(key,label,mode,["Final Design Sign-off"] if key=="type" else choices) for key,label,mode,choices in form_fields]
         form_fields = [(key,label,mode,[v for v in choices if (v == "Opinion of Forecasted Costs") == (g.space == "build")] if key == "type" else choices)
                        for key,label,mode,choices in form_fields if key != "fee"]
     if g.space == "design":
@@ -851,7 +874,7 @@ def detail(pid, identifier):
                             if visible(prior, g.user)]
         preview_error=""
         preview_info=None
-        if row["kind"]=="proposal" and row["status"]=="Draft" and row["data"].get("type")==ofc.OFC and g.user["role"] in MANAGEMENT:
+        if row["kind"]=="proposal" and row["status"]=="Draft" and row["data"].get("type") in (ofc.OFC,"Design Services Proposal") and g.user["role"] in MANAGEMENT:
             import copy
             draft=copy.deepcopy(row)
             try:
@@ -959,14 +982,19 @@ def issue_proposal(db, project, row, preview=False):
         raise ValueError("The allowances included in scope exceed the OFC subtotal.")
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
     if data["type"]=="Design Services Proposal":
+        snapshot["recipient"]=", ".join(c["name"] for c in decision_clients(db,project["id"]))
         additional=data.get("continuation",design_rates(db)["continuation"])
         snapshot.update(continuation=additional,continuation_tax=prorate(additional,data["tax"]))
         snapshot["sections"]=(snapshot.get("sections") or "").replace(" · $8,500 before tax, payable", ", payable")
     for field in ("vision","sections","homework","conditions"):
         snapshot[field]=(snapshot.get(field) or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
+    if data["type"]=="Design Services Proposal":
+        snapshot["body"]=(row["body"] or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
+        if not preview and re.search(r"\{\{[^{}]+\}\}",snapshot["body"]):
+            raise ValueError("Replace unresolved template placeholders before issuing.")
     if not preview and not is_ofc and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
         raise ValueError("Replace unresolved template placeholders before issuing.")
-    snapshot.update(preview=preview,project_name=project["name"], address=project["address"], issued=now(), body=row["body"],
+    snapshot.update(preview=preview,project_name=project["name"], address=project["address"], issued=now(), body=snapshot.get("body",row["body"]),
                     specs=specs, subtotal=subtotal, tax=tax, total=total, tax_rate=data["tax"],
                     closeout=project["closeout"], draws=draws, drawings=drawings,
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
@@ -3039,6 +3067,7 @@ def design_steps(pid):
         active=any(c['id']==primary for c in clients)
         decision=active and primary==g.user['id']
         invoices=entries(db,pid,'invoice',space='design')
+        agreement=design_agreement(db,pid) if staff else None
         proposal=next((p for p in entries(db,pid,'proposal',space='design') if p['status']=='Signed'
                        and p['data'].get('type')=='Design Services Proposal'),None)
         visit=next((i for i in invoices if i['data'].get('site_proposal') and i['status']!='Voided'),None)
@@ -3104,7 +3133,7 @@ def design_steps(pid):
             state['design_flow']=flow
             rooms.store(db,pid,state)
             return redirect(url_for('design_steps',pid=pid))
-        return render_template('design_steps.html',project=project,flow=flow,primary=primary,decision=decision,
+        return render_template('design_steps.html',agreement=agreement,project=project,flow=flow,primary=primary,decision=decision,
                 clients=clients,staff=staff,proposal=proposal,visit=visit,design=design,released=released,ready=ready,
                 version=version,phase=phase,quote=quote,quoted=quoted,at=now()[:16],tax_due=prorate(flow.get('fee',quoted),flow.get('tax',1300)))
 

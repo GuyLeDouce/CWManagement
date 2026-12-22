@@ -1,0 +1,2 @@
+{% if agreement %}<a class="btn" href="{{ url_for('form_record' if agreement.status=='Draft' else 'detail',pid=project.id,identifier=agreement.id,space='design') }}">{{ 'Resume design draft' if agreement.status=='Draft' else 'View design proposal' }}</a>
+{% else %}<a class="btn" href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design') }}">Prepare design proposal</a>{% endif %}
