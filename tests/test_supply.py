@@ -41,7 +41,9 @@ class SupplyChecks(unittest.TestCase):
     def bill(self):
         self.go("Bills", "new", "trade", ref=self.tag, amount="15000", notes="Lumber")
         key = next(k for k, b in self.state()["bills"].items() if b["pid"] == self.pid)
-        self.go("Bills", "allocate" + key, "pm", amount="15000", pid=self.pid, code="Framing", line="Lumber")
+        self.go("Bills", "lines" + key, "pm", row_amount="15000", invoice_project=self.pid,
+                row_code="Framing", row_line="Lumber", row_rate="", row_quantity="",
+                row_po="", row_material="", intent="confirm")
         return key
 
     def test_email_invoice_lines(self):
@@ -81,7 +83,7 @@ class SupplyChecks(unittest.TestCase):
         fields = dict(
             row_line=["Wire", "Delivery", "HST"],
             row_amount=["20", "5", "3.25"],
-            row_pid=[self.pid] * 3,
+            invoice_project=self.pid,
             row_rate=["10", "", ""],
             row_quantity=["2", "", ""],
             row_code=["0400 Foundation", "Delivery", "HST"],
@@ -90,6 +92,9 @@ class SupplyChecks(unittest.TestCase):
             intent="confirm",
         )
         self.go("Bills", action, "admin", 403, **fields)
+        self.go("Bills", action, "pm", 400, **fields, row_pid=[self.pid, "another", self.pid])
+        self.go("Bills", action, "pm", 400, **(fields | dict(invoice_project="unassigned")))
+        self.go("Bills", action, "pm", 400, **(fields | dict(invoice_project=[self.pid,self.pid])))
         self.go("Bills", action, "pm", 400, **(fields | dict(row_amount=["19", "5", "3.25"])))
         self.go("Bills", action, "pm", 400, **(fields | dict(row_code=["", "Delivery", "HST"])))
         self.go("Bills", action, "pm", **(fields | dict(intent="save")))
@@ -104,6 +109,25 @@ class SupplyChecks(unittest.TestCase):
             posted = entries(db, self.pid, "bill")
             self.assertEqual(sum(r["data"]["amount"] for r in posted), 2825)
             self.assertIn("mi:wire", [r["data"]["catalog_id"] for r in posted])
+
+    def test_move_whole_bill(self):
+        key = self.bill()
+        _, path, dest, _ = self.h.build_trial("move" + self.tag)
+        with database(write=True) as db:
+            db.run("INSERT INTO members VALUES(?,?)",(dest,self.users["pm"]))
+        payload = dict(invoice_project=dest,row_line=["Boards","Freight"],row_rate=["",""],
+                       row_quantity=["",""],row_code=["Framing","Delivery"],row_po=["",""],
+                       row_material=["",""],row_amount=["14500","500"],intent="confirm")
+        page = self.user("pm").get(self.url).text
+        self.assertEqual(page.count('name="invoice_project"'),1)
+        self.assertNotIn('name="row_pid"',page)
+        response=self.go("Bills","lines"+key,"pm",**payload)
+        self.assertIn(dest,response.location)
+        bill=self.state()["bills"][key]
+        self.assertEqual(bill["pid"],dest)
+        self.assertEqual([x["pid"] for x in bill["alloc"]],[dest,dest])
+        self.assertNotIn("bill-"+key,self.user("pm").get(self.url).text)
+        self.assertIn("bill-"+key,self.user("pm").get(path+"/supply").text)
 
     def test_tabs(self):
         for role in (

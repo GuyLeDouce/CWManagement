@@ -16,7 +16,7 @@ for (const form of document.querySelectorAll('.ap-lines')) {
     let sum=0, ready=true
     Array.from(rows.children).forEach((row,i)=>{
       const input = key=>row.querySelector('[name="row_'+key+'"]')
-      row.querySelector('legend').textContent='Line '+(i+1)
+      row.setAttribute('aria-label','Line '+(i+1))
       row.querySelector('[data-delete]').disabled=rows.children.length===1
       const amount=Math.round(Number(input('amount').value)*100)
       const item=input('material')
@@ -32,7 +32,7 @@ for (const form of document.querySelectorAll('.ap-lines')) {
   form.addEventListener('input',e=>{
     if(e.target.name==='row_material'){
       const code=materials.get(e.target.value)
-      const field=e.target.closest('fieldset').querySelector('[name=row_code]')
+      const field=e.target.closest('.ap-row').querySelector('[name=row_code]')
       if(code && (!field.value || field.value===field.dataset.suggested)){
         field.value=code
         field.dataset.suggested=code
@@ -41,12 +41,18 @@ for (const form of document.querySelectorAll('.ap-lines')) {
     update()
   })
   form.addEventListener('click',e=>{
-    if(e.target.matches('[data-add]')){
+    if(e.target.matches('[data-more]')){
+      const extra=e.target.nextElementSibling
+      extra.hidden=!extra.hidden
+      e.target.setAttribute('aria-expanded',String(!extra.hidden))
+    } else if(e.target.matches('[data-add]')){
       const row=rows.lastElementChild.cloneNode(true)
+      row.querySelector('[data-more]').setAttribute('aria-expanded','false')
+      row.querySelector('.ap-extra').hidden=true
       row.querySelectorAll('input').forEach(input=>{input.value='';delete input.dataset.suggested})
       rows.append(row)
       row.querySelector('input').focus()
-    } else if(e.target.matches('[data-delete]')&&rows.children.length>1) e.target.closest('fieldset').remove()
+    } else if(e.target.matches('[data-delete]')&&rows.children.length>1) e.target.closest('.ap-row').remove()
     update()
   })
   update()

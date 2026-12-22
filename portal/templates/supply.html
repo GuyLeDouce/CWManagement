@@ -12,8 +12,10 @@
 <datalist id="ap-items">{% for label,item in panel.items.items() %}<option value="{{ label }}" data-code="{{ item.code }}"></option>{% endfor %}</datalist>
 {% endif %}
 {% for card in cards %}
-<article><div class="cw-label">{{ card.badge }}</div><h2>{{ card.title }}</h2><p>{{ card.sub }}</p>
+<article {% if card.bill_id %}id="bill-{{ card.bill_id }}"{% endif %}><div class="cw-label">{{ card.badge }}</div><h2>{{ card.title }}</h2><p>{{ card.sub }}</p>
+{% if card.review and card.lines %}<details class="ap-notes" {% if card.conflict %}open{% endif %}><summary>Invoice notes &amp; history</summary>{% endif %}
 {% for line in card.lines %}<div class="fact">{{ line }}</div>{% endfor %}
+{% if card.review and card.lines %}</details>{% endif %}
 {% for label,href in card.links %}<a class="action" href="{{ href }}">{{ label }}</a>{% endfor %}
 {% if card.review %}{% include "bill_review.html" %}{% endif %}
 {% for key,title,fields in card.forms %}

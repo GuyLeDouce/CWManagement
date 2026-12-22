@@ -250,7 +250,7 @@ def install(app, access):
                     abort(403)
                 state["log"].append(p.event)
                 records.save(db, "supply.v1", state)
-                return redirect(url_for("supply", pid=pid, tab=tab))
+                return redirect(url_for("supply", pid=getattr(p, "destination", pid), tab=tab, _anchor=getattr(p,"anchor",None)))
             if p.result:
                 return p.result
             return render_template(
@@ -378,7 +378,10 @@ def review_lines(p, k, b):
     if request.method != "POST" or request.form.get("action") != "lines" + k:
         return
     p.form("lines" + k, "Review invoice lines", roles=ALLOC)
-    fields = ("line", "quantity", "rate", "amount", "pid", "code", "material", "po")
+    need(len(request.form.getlist("invoice_project")) == 1 and "row_pid" not in request.form,
+         "Choose one project for the entire bill.")
+    target = choose("invoice_project", p.projects)
+    fields = ("line", "quantity", "rate", "amount", "code", "material", "po")
     data = [request.form.getlist("row_" + f) for f in fields]
     need(0 < len(data[0]) <= 500)
     result = []
@@ -386,7 +389,8 @@ def review_lines(p, k, b):
     for values in zip(*data, strict=True):
         row = dict(zip(fields, [v.strip() for v in values]))
         need(all(len(v) <= 1200 for v in row.values()))
-        need(row["pid"] in p.projects and row["line"] and row["amount"])
+        row["pid"] = target
+        need(row["line"] and row["amount"])
         row["amount"] = integer_money(row["amount"])
         need(row["amount"] != 0)
         if row["material"]:
@@ -414,7 +418,13 @@ def review_lines(p, k, b):
             after=result,
         )
     )
+    if target != b["pid"]:
+        b["history"].append(stamp("Invoice moved from " + p.projects[b["pid"]] + " to " + p.projects[target]))
+        p.event["project"] = target
+    p.destination = target
+    p.anchor = "bill-" + k
     b.update(
+        pid=target,
         drafts=[] if confirm else result,
         alloc=result if confirm else [],
         reviewed=True,
@@ -562,6 +572,7 @@ def bills(p):
         status = b["status"]
         title = b["vendor"] + " / " + b["ref"]
         p.card(title, money(b["amount"]) + " · Due " + b["due"] + " · " + b["channel"], status)
+        p.current["bill_id"] = k
         if not b["mapped"]:
             p.line("Mapping pending · review supplier in Mappings")
         p.line(b["notes"][:700])
@@ -642,9 +653,12 @@ def bills(p):
         if picks or hints:
             p.line("Suggestions · confirm before posting", *dict.fromkeys(hints + [x[1] for x in picks[:5]]))
         if len(set(hints)) > 1 or any(x != p.project["name"] for x in hints):
-            p.line("Allocation Conflict · check job references and address before confirming each line")
-        for j, a in enumerate(b["alloc"]):
-            p.line(j + 1, p.projects[a["pid"]], a["code"], a["line"], money(a["amount"]))
+            p.current["conflict"] = True
+            p.line("Check the project reference. If this bill covers multiple jobs, ask the supplier for separate invoices.")
+        editable = (p.role in ALLOC and not b.get("posted") and not b["paid"] and not b["approved"]
+                    and status not in ("Pending verification", "Approved"))
+        for j, a in enumerate([] if editable else b["alloc"]):
+            p.line(j + 1, a["code"], a["line"], money(a["amount"]))
             if a.get("material"):
                 p.line("Material Item", a["material"])
         for h in b["history"]:
@@ -658,37 +672,6 @@ def bills(p):
         ):
             if p.role in ALLOC:
                 review_lines(p, k, b)
-            # Retain the original manual quick-allocation path for unitemized bills.
-            if (
-                not b.get("drafts")
-                and not b.get("reviewed")
-                and p.form(
-                    "allocate" + k,
-                    "Confirm allocation · " + money(remaining) + " remaining",
-                    [
-                        ("pid", "Project", p.projects),
-                        ("code", "Cost code / budget section"),
-                        ("line", "Line or scope"),
-                        ("amount", "Allocated amount", "number", remaining / 100),
-                        ("po", "PO record ID if applicable", "optional"),
-                    ],
-                    ALLOC,
-                )
-            ):
-                target = choose("pid", p.projects)
-                amount = amt()
-                need(amount <= remaining)
-                po = val("po", "")
-                if po:
-                    order = entry(p.db, po, target)
-                    need(
-                        order["kind"] == "po"
-                        and order["status"] in ("Issued", "Acknowledged", "Delivered")
-                        and order["data"].get("category") == val("code")
-                    )
-                b["alloc"].append(dict(pid=target, code=val("code"), line=val("line"), amount=amount, po=po))
-                b["status"] = "Allocated" if remaining == amount else "Partial allocation"
-                b["history"].append(stamp("Confirmed " + val("code") + " " + money(amount)))
             if p.form(
                 "correct" + k,
                 "Correct bill and reset allocations",
@@ -718,6 +701,9 @@ def bills(p):
                     disputed=0,
                 )
                 b["history"].append(stamp("Correction · " + val("reason")))
+        if not b.get("posted") and any(a["pid"] != b["pid"] for a in b["alloc"]):
+            p.line("Project mismatch. Return this invoice for correction before approval.")
+            continue
         if not remaining and not b.get("posted") and not b["paid"] and status != "Pending verification":
             if p.form("verify" + k, "Request PM verification", [("reason", "Task or question")], FM):
                 b.update(
