@@ -10,6 +10,7 @@ from flask import g
 class SupplyChecks(unittest.TestCase):
     def setUp(self):
         self.h = w.PortalWorkflow()
+        self.h.setUp()
         tag = "s" + s.uid()[:8]
         self.owner, self.path, self.pid, self.users = self.h.build_trial(tag)
         self.url = self.path + "/supply"

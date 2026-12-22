@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='desk.css') }}"><script defer src="{{ url_for('static',filename='desk.js') }}"></script></head>
 {% set role=g.user.role if g.user else 'guest' %}
 {% set allowed=role_tabs(role) if g.user else [] %}
-<body data-local="{{ g.user.id if g.user else '' }}" class="cw role-{{ role }} view-{{ request.endpoint }}">
+<body data-local="{{ g.user.id if g.user else '' }}" class="cw {{ "guest-view" if g.guest }} role-{{ role }} view-{{ request.endpoint }}">
 {% macro shield() %}<input type="hidden" name="_csrf" value="{{ csrf }}">{% endmacro %}
 {% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="{{ url_for('static',filename='icons.svg') }}#{{ name }}"></use></svg>{% endmacro %}
 <header class="topbar">
@@ -82,8 +82,13 @@
 {% endif %}
 {% endif %}
 {% if project and g.user and g.user.role not in ['client','vendor','trade'] %}<div class="desk-nav"><a href="{{ url_for('exchange',pid=project.id) }}">Project exchange</a>{% if g.user.role in ['owner','operations','pm','finance'] %}<a href="{{ url_for('controls',pid=project.id) }}">Financial controls</a>{% endif %}</div>{% endif %}
+{% if project and g.user and request.endpoint!='operations_hub' %}<div class="desk-nav">
+
+<a href="{{ url_for('operations_hub',pid=project.id) }}">{{ 'Your Action Required' if role=='client' else 'Order review' if role in ['trade','vendor','finance'] else 'Field & crew' }}</a>
+{% if role in ['client','owner','operations','admin','finance','pm'] %}<a href="{{ url_for('operations_hub',pid=project.id,tab='Service') }}">{{ 'Request service' if role=='client' else 'Service orders' }}</a><a href="{{ url_for('operations_hub',pid=project.id,tab='Home') }}">{{ 'Homeowner Portal' if project.phase in ['Handover','Warranty','Complete'] else 'Home records' }}</a>{% endif %}
+</div>{% endif %}
 {% if project and g.user and g.user.role!='client' and g.space!='design' %}<div class="desk-nav"><a href="{{ url_for('supply',pid=project.id) }}">{{ 'Submit bill' if g.user.role in ['vendor','trade'] else 'Purchasing & costs' }}</a></div>{% endif %}
-{% block body %}{% endblock %}
+{% if g.guest %}<div class="cw-label">Guest · view only</div>{% endif %}{% block body %}{% endblock %}
 </main></div>
 {% if g.user %}<nav class="cw-dock"><a href="{{ url_for('portfolio',list=1) }}">{{ icon('home') }}Projects</a>
 {% if project %}<a href="{{ url_for('project_home',pid=project.id,space='all') }}">{{ icon('plan') }}Overview</a>

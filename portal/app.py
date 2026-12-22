@@ -67,6 +67,9 @@ def load_user():
             if account and account["password"] and hmac.compare_digest(digest(account.pop("password")), session.get("auth", "")):
                 g.user = account
                 args = request.view_args or {}
+                if args.get("pid") and account["role"]=="client":
+                    g.guest=operations.state(db,args["pid"]).get("authority",{}).get(account["id"])=="Guest"
+                    if g.guest and request.method=="POST":abort(403)
                 if args.get("identifier") and args.get("pid"):
                     record = entry(db, args["identifier"], args["pid"])
                     if record["kind"] in SCOPED:
@@ -113,11 +116,20 @@ def project_access(db, project_id):
     project = db.one("SELECT * FROM projects WHERE id=?", (project_id,))
     if not project:
         abort(404)
-    if g.user["role"] not in {"owner", "operations"} and not db.one(
+    if g.user["role"]=="field":
+        if not workspaces.field_access(db,project):abort(404)
+    elif g.user["role"] not in {"owner", "operations"} and not db.one(
         "SELECT uid FROM members WHERE project=? AND uid=?", (project_id, g.user["id"])
     ):
         abort(404)
+    if g.user["role"]=="client" and request.method=="POST":
+        if operations.state(db,project_id).get("authority",{}).get(g.user["id"])=="Guest":abort(403)
+        if project["phase"] in ("Handover","Warranty","Complete") and request.endpoint in ("record_action","form_record") and (request.view_args or {}).get("kind") not in ("warranty","message","photo"):abort(403)
     return project
+
+def decision_clients(db,pid):
+    authority=operations.state(db,pid).get("authority",{})
+    return [m for m in people(db,pid) if m["role"]=="client" and authority.get(m["id"])!="Guest"]
 
 def people(db, project_id):
     return db.all("SELECT u.id,u.name,u.role FROM users u JOIN members m ON m.uid=u.id "
@@ -878,7 +890,7 @@ def download(pid, identifier):
 def issue_proposal(db, project, row, preview=False):
     data = row["data"]
     is_ofc = data["type"] == "Opinion of Forecasted Costs"
-    eligible = len([person for person in people(db, project["id"]) if person["role"] == "client"])
+    eligible = len(decision_clients(db,project["id"]))
     if not preview and not 1 <= data["signatures"] <= eligible:
         raise ValueError("Assign enough client accounts for the required signatures before issuing.")
     proposal_rows = entries(db, project["id"], "proposal")
@@ -960,7 +972,7 @@ def issue_proposal(db, project, row, preview=False):
                     budget_groups=[{"category": r["data"].get("category") or "Unallocated", "cost": r["data"]["cost"]}
                                    for r in groups])
     if is_ofc:
-        names=", ".join(m["name"] for m in people(db,project["id"]) if m["role"]=="client")
+        names=", ".join(m["name"] for m in decision_clients(db,project["id"]))
         if data.get("room_order"):
             def room_key(spec):
                 name=spec.get("room") or "General construction"
@@ -1032,7 +1044,7 @@ def actions_for(row):
         ):
             actions["sign"] = "Acknowledge OFC" if data["type"] == "Opinion of Forecasted Costs" else "Sign proposal"
         if kind == "change" and status == "Issued" and row["audience"] == "client":
-            actions["accept"] = "Accept Client Request"
+            if g.user["id"] not in data.get("approvals",{}):actions["accept"] = "Accept Client Request"
             actions["decline"] = "Decline request"
         if kind == "spec" and status == "Published" and data.get("options"):
             actions["choose"] = "Confirm selection"
@@ -1089,6 +1101,11 @@ def sign_proposal(db, project, row):
 def act_record(db, project, row, action):
     data = row["data"]
     pid = project["id"]
+    if action=="publish" and row["kind"]=="plan":
+        for old in entries(db,pid,"plan"):
+            if old["status"]=="Published" and old["id"]!=row["id"] and old["title"].strip().casefold()==row["title"].strip().casefold():
+                old["data"]["replaced_by"]=row["id"]
+                update(db,old,status="Superseded")
     if action=="paid":
         data.update(paid_at=now(),paid_by=g.user["name"])
         return "Posted"
@@ -1113,6 +1130,7 @@ def act_record(db, project, row, action):
         data["variance"]=read_text("variance")
     if action == "issue":
         if row["kind"]=="po":
+            if data.get("limit") and data["amount"]>data["limit"]:raise ValueError("Order exceeds the authorized ceiling.")
             controls.check_order(db,pid,row,budget_totals)
         if row["kind"]=="po" and data.get("selection_ref"):
             if not connect.order_ready(db,pid,entry(db,data["selection_ref"],pid)):
@@ -1153,6 +1171,13 @@ def act_record(db, project, row, action):
     if action == "accept":
         if data.get("source")=="Selections":
             verify_delta(db,pid,row)
+        if data.get("total"):
+            required=data.setdefault("required_approvals",operations.state(db,pid).get("required",1))
+            votes=data.setdefault("approvals",{})
+            eligible={m["id"] for m in decision_clients(db,pid)}
+            if g.user["id"] not in eligible or g.user["id"] in votes:abort(403)
+            votes[g.user["id"]]=dict(name=g.user["name"],at=now())
+            if len(eligible.intersection(votes))<required:return "Issued"
         data["accepted_at"] = now()
         data["accepted_by"] = g.user["id"]
         data["accepted_name"] = g.user["name"]
@@ -1896,8 +1921,7 @@ def operations():
             records.save(db,marker,now())
             return redirect(url_for("operations",period="messages"))
         read_at=source(db,marker) or ""
-        projects=db.all("SELECT * FROM projects ORDER BY name") if role in {"owner","operations"} else db.all(
-            "SELECT p.* FROM projects p JOIN members m ON p.id=m.project WHERE m.uid=? ORDER BY p.name",(g.user["id"],))
+        projects=sorted(workspaces.projects_for(db), key=lambda p:p["name"])
         for project in projects:
             rows=entries(db,project["id"],space="all")
             alerts.extend((project,r,label) for r,label in coordination.inbox(db,project['id'],rows,g.user,today))
@@ -2065,9 +2089,14 @@ def hours(pid):
                         abort(400)
                     title=read_text("title",180) or (tasks[task]["title"] if task else read_title())
                     insert(db,pid,"time",title,user,status="Submitted",body=read_text("body"),
-                           data=dict(task=task,floor=read_text("floor",80),room=read_text("room",80),day=str(day),hours=duration,person=g.user["name"]))
+                           data=dict(task=task,category=read_text("category",100),allocation=read_text("allocation",50) or "Project",floor=read_text("floor",80),room=read_text("room",80),day=str(day),hours=duration,person=g.user["name"]))
                 except ValueError:
                     abort(400,"Enter a work date through today, activity and positive hours up to 24 per day.")
+            elif manager and intent=="allocate":
+                row=next((r for r in rows if r["id"]==read_text("id") and r["status"]=="Submitted"),None)
+                if not row or not read_text("category"):abort(400)
+                row["data"].update(category=read_text("category",100),allocation="Project",allocated_by=user)
+                update(db,row)
             elif manager and intent=="assign":
                 task=read_text("task")
                 row=next((r for r in rows if r["id"]==read_text("id")),None)
@@ -2079,6 +2108,7 @@ def hours(pid):
                 row=next((r for r in rows if r["id"]==read_text("id") and r["status"]=="Submitted"),None)
                 if not row or row["author"]==user:
                     abort(403)
+                if intent=="Approved" and row["data"].get("allocation") in ("Shared","Unallocated"):abort(400,"Allocate these hours before approving.")
                 row["data"].update(reviewer=g.user["name"],reviewed=now())
                 update(db,row,status=intent)
             else:
@@ -3004,7 +3034,7 @@ def design_steps(pid):
         if writing:db.lock(pid)
         state=rooms.get(db,pid)
         flow=state.get('design_flow',{})
-        clients=[c for c in people(db,pid) if c['role']=='client']
+        clients=decision_clients(db,pid)
         primary=flow.get('primary',clients[0]['id'] if len(clients)==1 else '')
         active=any(c['id']==primary for c in clients)
         decision=active and primary==g.user['id']
@@ -3179,7 +3209,8 @@ def coordinate(pid):
             prefs=coordination.preferences(cfg,g.user['id']))
 
 # Staff and client workspaces remain separate from contractual approval endpoints.
-from . import desk, connect, controls, supply
+from . import desk, connect, controls, supply, operations
+operations.install(app,project_access,store_asset)
 supply.install(app,project_access)
 app.jinja_env.globals["invoice_summary"]=supply.invoice_summary
 controls.install(app,project_access,budget_totals)

@@ -156,7 +156,7 @@ def install(app,access,act,store_asset):
             project=access(db,pid)
             if writing:db.lock(pid)
             action=request.form.get('action') if writing else request.args.get('export')
-            allowed=['Field note']+[k for k in ['Material request','Tool request','Safety observation'] if k in desk.types_for(role)]
+            allowed=['Field note','Report an issue']+[k for k in ['Material request','Tool request','Safety observation'] if k in desk.types_for(role)]
             if action=='session' and not writing:
                 from flask import session
                 return dict(user=g.user['id'],csrf=session['csrf'])
@@ -170,8 +170,8 @@ def install(app,access,act,store_asset):
                     kind=request.form.get('kind','Field note')
                     if kind not in allowed:abort(403)
                     ids=[]
-                    if kind=='Field note':
-                        ids.append(insert(db,pid,'log','Field note · '+now()[:10],g.user['id'],body=body,status='Published',audience='internal'))
+                    if kind in ('Field note','Report an issue'):
+                        ids.append(insert(db,pid,'log',kind+' · '+now()[:10],g.user['id'],body=body,status='Published',audience='internal'))
                     else:
                         work=source(db,'work.'+pid)
                         rid=uid()
@@ -190,6 +190,11 @@ def install(app,access,act,store_asset):
                         media['data']['media']=mime
                         update(db,media)
                         ids.append(rid)
+                    if kind=='Report an issue':
+                        from .operations import state,stamp
+                        s=state(db,pid)
+                        s.setdefault('issues',{})[uid()]=dict(record=ids[0],title=body[:90],kind='Field kit',status='Open',photo=ids[1] if photo else None,notes=[stamp(body)])
+                        records.save(db,'operations.'+pid,s)
                     records.save(db,slot,ids)
                 return {'saved':True}
             suppliers=db.all("SELECT u.id,u.name FROM users u JOIN members m ON u.id=m.uid WHERE m.project=? AND u.disabled=0 AND u.role IN ('trade','vendor')",(pid,)) if role in FINANCE else []

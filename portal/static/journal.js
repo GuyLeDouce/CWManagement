@@ -36,12 +36,15 @@
  for(const key of Object.keys(localStorage).filter(k=>k.startsWith(prefix))){
   await write(key,{kind:'Field note',body:localStorage.getItem(key)});localStorage.removeItem(key);
  }
+ const synced='cw-last:'+user+':'+project;
+ const displaySync=()=>{const last=localStorage.getItem(synced);output.textContent=last?'Last upload · '+new Date(last).toLocaleString():'No pending uploads'};
+ displaySync();
  let busy=false;
  async function sync(){
   if(busy)return;
   busy=true;
   try{
-   if(!(await keys()).length){output.textContent='All notes synced';return}
+   if(!(await keys()).length){displaySync();return}
    const session=await fetch(path+'?export=session',{redirect:'error',cache:'no-store'}).then(r=>r.json());
    if(session.user!==user)throw Error();
    let key;
@@ -53,7 +56,7 @@
     if(!res.ok||!(await res.json()).saved)throw Error();
     await write(key);
    }
-   output.textContent='All notes synced';
+   localStorage.setItem(synced,new Date().toISOString());displaySync();
   }catch{output.textContent=(await keys()).length+' queued. Reconnect or sign back in as the same user and retry.'}
   finally{busy=false}
  }

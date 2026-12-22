@@ -5,10 +5,11 @@
 {% if tasks %}<label>Build task<select name="task"><option value="">Unlinked · enter activity below</option>{% for id,t in tasks.items() %}<option value="{{ id }}">{{ t.title }} · {{ t.data.start }}</option>{% endfor %}</select></label>{% endif %}
 <label>Activity (defaults to task name)<input name="title" list="activities"></label><datalist id="activities">{% for title in totals %}<option value="{{ title }}">{% endfor %}</datalist>
 <div class="pair"><label>Day<input type="date" name="day" value="{{ today }}" max="{{ today }}" required></label><label>Hours after breaks<input type="number" name="hours" min=".01" max="24" step=".01" required></label></div>
-<div class="pair"><label>Floor (optional)<input name="floor"></label><label>Room (optional)<input name="room"></label></div><label>Notes<textarea name="body"></textarea></label><button class="btn" name="intent" value="log">Submit hours</button></form></section>
+<div class="pair"><label>Floor (optional)<input name="floor"></label><label>Room (optional)<input name="room"></label></div><div class="pair"><label>Allocation<select name="allocation">{% for opt in ['Project','Shared','Overhead','Unallocated'] %}<option>{{ opt }}</option>{% endfor %}</select></label><label>Cost code<input name="category"></label></div><label>Notes<textarea name="body"></textarea></label><button class="btn" name="intent" value="log">Submit hours</button></form></section>
 <section class="card table-scroll"><h2>{{ 'Project' if manager else 'My' }} totals</h2><table><thead><tr><th>Activity</th><th>Pending</th><th>Approved</th></tr></thead>{% for title,amount in totals.items() %}<tr><td>{{ title }}</td><td>{{ amount[0]/100 }}</td><td>{{ amount[1]/100 }}</td></tr>{% endfor %}</table></section></div>
 <section class="card table-scroll rollup"><table id="time"><thead><tr><th>Day</th><th>Name</th><th>Activity</th><th>Hours</th><th>Notes</th><th>Status</th><th>Review</th></tr></thead>
-{% for r in rows %}<tr><td>{{ r.data.day }}</td><td>{{ r.data.person }}</td><td>{{ r.title }}
+{% for r in rows %}<tr><td>{{ r.data.day }}</td><td>{{ r.data.person }}</td><td>{{ r.title }} · {{ r.data.allocation }} {{ r.data.category }}
+{% if manager and r.status=='Submitted' %}<details><summary>Allocate hours</summary><form method="post">{{ shield() }}<input type="hidden" name="id" value="{{ r.id }}"><input name="category" required placeholder="Project cost code"><button name="intent" value="allocate">Allocate</button></form></details>{% endif %}
 {% if manager and tasks and r.status!="Returned" %}
 <details><summary>{{ tasks[r.data.task].title if r.data.task in tasks else "Assign task" }}</summary>
 <form method="post">{{ shield() }}<input type="hidden" name="id" value="{{ r.id }}">

@@ -31,3 +31,8 @@
 .plan-dot{color:var(--teal);font-size:23px}.plan-dot.conflict{color:#c87305}
 .recover small{display:block;margin-top:8px}
 .recover summary{color:var(--deep);font-weight:600}
+.guest-view main form[method="post" i]{display:none}
+.view-operations_hub .supply article>p{white-space:pre-line}
+.view-operations_hub .supply details{white-space:normal}
+.view-operations_hub .supply button{white-space:normal;min-width:0}
+@media(max-width:740px){.view-operations_hub .supply nav a{font-size:14px;padding:8px 11px}}

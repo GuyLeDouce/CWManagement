@@ -5,7 +5,7 @@
 <div class="dashboard-grid detail-grid">
 <section class="card">
 {% if row.kind=='log' %}{% for key,label in [('crew','Team'),('trades','Trades'),('deliveries','Deliveries'),('inspection','Inspections'),('delays','Delays'),('next','Next')] if row.data.get(key) %}<div class="label-pair"><span>{{ label }}</span>{{ row.data[key] }}</div>{% endfor %}{% endif %}
-{% if row.body %}<div class="prose">{{ row.body }}</div>{% endif %}
+{% if row.kind=='change' and row.data.approvals %}<p>{{ row.data.approvals|length }} of {{ row.data.required_approvals }} approvals recorded</p>{% endif %}{% if row.body %}<div class="prose">{{ row.body }}</div>{% endif %}
 {% if assigned %}<div class="label-pair"><span>Assigned to</span><strong>{{ assigned.name }}</strong></div>{% endif %}
 {% if row.kind == 'photo' %}{% if row.data.get('media','').startswith('video') %}<video class="viewer" controls preload="metadata" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}"></video>{% else %}<img class="viewer" src="{{ url_for('download',pid=project.id,identifier=row.id,inline=1) }}" alt="{{ row.title }}">{% endif %}{% endif %}
 {% if row.kind == 'spec' %}
