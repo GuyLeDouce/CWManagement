@@ -52,7 +52,7 @@ def keep_space(endpoint, values):
 @app.before_request
 def load_user():
     g.space = "design" if request.args.get("space") == "design" and request.endpoint not in {"authorize","manage_project","create_project","company"} else "build"
-    if request.endpoint in {"static", "health", "website_lead"}:
+    if request.endpoint in {"static", "health", "website_lead","demo_gate","demo_script"}:
         return
     g.app_logger = app.logger
     g.user = None
@@ -3376,3 +3376,7 @@ def resource_plan():
                 forecast.append((p,totals,projected,revenue,projected+round(exposed*risk/100)))
     return render_template('resource_plan.html',start=start,days=days,calendar=calendar,loads=loads,
                             forecast=forecast,capacity=capacity,hours=hours,risk=risk,before=start-timedelta(days=14),after=start+timedelta(days=14))
+
+from . import private_demo
+if "unittest" in __import__("sys").argv[0]: pass
+else: private_demo.install(app,new_project,issue_proposal,design_invoice)

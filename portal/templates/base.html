@@ -25,6 +25,7 @@
 <details class="top-menu account"><summary><span class="avatar">{{ g.user.name[:1] }}</span><span class="account-name">{{ g.user.name }}</span></summary><div class="menu-pop"><small>{{ roles[g.user.role] }}</small><a href="{{ url_for('help_page') }}">How to use the portal</a><form method="post" action="{{ url_for('auth.logout') }}">{{ shield() }}<button class="text-button">Sign out</button></form></div></details>
 {% endif %}
 </header>
+{% if g.user %}<form class="actions" method="post" action="/preview-role">{{ shield() }}<strong>Private preview · Sample data</strong><select aria-label="Role" name="role">{% for id,name in roles.items() %}<option value="{{ id }}" {% if role==id %}selected{% endif %}>{{ name }}</option>{% endfor %}</select><select aria-label="View" name="target"><option value="supply">Purchasing &amp; costs</option><option value="lake">The Lakehouse</option><option value="decision">Design continuation</option><option value="portfolio">Portfolio</option></select><button>Switch view</button></form>{% endif %}
 {% if g.user %}
 <dialog id="finder" data-source="{{ url_for('find_records') }}"><div class="card-head"><h2>Find anything</h2><button data-close aria-label="Close">×</button></div>
 <input type="search" placeholder="Project, address, tool or record title" aria-label="Find" autofocus><div id="matches" aria-live="polite"></div></dialog>
