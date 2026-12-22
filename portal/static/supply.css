@@ -13,3 +13,15 @@
 .supply label{display:grid;gap:6px;min-width:0}
 .supply :is(input,select,textarea){width:100%;min-width:0;padding:10px;border:1px solid #bbcfc5;border-radius:8px;background:white;color:#143829}
 @media print{.supply details,.supply nav,.supply .action,.supply input,.topbar,.desk-nav{display:none}.supply article{break-inside:avoid}}
+.supply .ap-lines{display:block}
+.ap-review fieldset{border:1px solid #cdded6;min-width:0;border-radius:12px;background:#f5f9f6;padding:14px;margin:8px 0 16px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:end;gap:10px}
+.ap-review legend{font-size:13px;font-weight:700;color:#235348;padding:0 6px}
+.ap-review label{font-size:13px}
+.ap-review .wide{grid-column:span 2}
+.ap-review button:not(.btn){border:1px solid #bfd3ca;border-radius:9px;background:white;color:#20513f;padding:10px;cursor:pointer}
+.ap-review button[data-delete]{color:#943922}
+.ap-review button:disabled{opacity:.45;cursor:default}
+.ap-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:14px 0}
+.ap-tools output{font-weight:650;font-variant-numeric:tabular-nums;color:#155543}
+.ap-tools output.warn{color:#92461c}
+@media(max-width:1100px){.ap-review fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}.ap-review fieldset label:has(select){grid-column:span 2}}

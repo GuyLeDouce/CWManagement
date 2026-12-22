@@ -10,7 +10,7 @@ from flask import g, request, abort, render_template, url_for, redirect, send_fi
 from .db import database
 from .domain import entries, entry, insert, update, integer_money, money, now, uid, finance_view
 from .source_data import source
-from . import records, estimating, price_checker
+from . import records, estimating, price_checker, bill_lines
 from .controls import today, need
 
 OPS = {"operations", "owner"}
@@ -220,7 +220,8 @@ def install(app, access):
                 )
             }
             p = Panel(db, project, projects, state, tab, partners)
-            ver = records.version([state, p.rows, role, pid, tab])
+            p.codes, p.items = bill_lines.choices(db, p.rows) if tab == "Bills" and role in ALLOC else ([], {})
+            ver = records.version([state, p.rows, role, pid, tab, p.codes, p.items])
             if write:
                 need(val("version") == ver, "This view changed. Reload before saving.", 409)
             if tab == "Activity":
@@ -252,7 +253,9 @@ def install(app, access):
                 return redirect(url_for("supply", pid=pid, tab=tab))
             if p.result:
                 return p.result
-            return render_template("supply.html", project=project, tabs=tabs, tab=tab, cards=p.cards, ver=ver)
+            return render_template(
+                "supply.html", project=project, tabs=tabs, tab=tab, cards=p.cards, ver=ver, panel=p
+            )
 
 
 def mappings(p):
@@ -366,12 +369,70 @@ def read_csv(columns):
     return rows
 
 
+def review_lines(p, k, b):
+    rows = b.get("drafts") or b["alloc"] or [dict(line="", amount=b["amount"])]
+    if any(row.get("pid", p.pid) not in p.projects for row in rows):
+        return
+    rows = bill_lines.suggest([dict(r) for r in rows], p.items)
+    p.current["review"] = dict(key=k, rows=rows, total=b["amount"], saved=b.get("reviewed", False))
+    if request.method != "POST" or request.form.get("action") != "lines" + k:
+        return
+    p.form("lines" + k, "Review invoice lines", roles=ALLOC)
+    fields = ("line", "quantity", "rate", "amount", "pid", "code", "material", "po")
+    data = [request.form.getlist("row_" + f) for f in fields]
+    need(0 < len(data[0]) <= 500)
+    result = []
+    confirm = choose("intent", ["save", "confirm"]) == "confirm"
+    for values in zip(*data, strict=True):
+        row = dict(zip(fields, [v.strip() for v in values]))
+        need(all(len(v) <= 1200 for v in row.values()))
+        need(row["pid"] in p.projects and row["line"] and row["amount"])
+        row["amount"] = integer_money(row["amount"])
+        need(row["amount"] != 0)
+        if row["material"]:
+            item = p.items.get(row["material"])
+            need(item, "Select a matching Material Item or clear the field.")
+            row["catalog_id"] = item["id"]
+            row["code"] = row["code"] or item["code"]
+        if confirm:
+            need(row["code"], "Assign each cost code before confirmation.")
+        if row["po"]:
+            order = entry(p.db, row["po"], row["pid"])
+            need(
+                order["kind"] == "po"
+                and order["status"] in ("Issued", "Acknowledged", "Delivered")
+                and order["data"].get("category") == row["code"],
+                "Review the order and cost code.",
+            )
+        result.append(row)
+    if confirm:
+        need(sum(r["amount"] for r in result) == b["amount"], "Line amounts must equal the invoice total.")
+    b.setdefault("line_versions", []).append(
+        dict(
+            **stamp("Confirmed lines" if confirm else "Saved draft"),
+            before=b.get("drafts") or b["alloc"],
+            after=result,
+        )
+    )
+    b.update(
+        drafts=[] if confirm else result,
+        alloc=result if confirm else [],
+        reviewed=True,
+        status="Allocated" if confirm else "Line review",
+        disputed=0,
+    )
+    b.pop("reply", None)
+    b["history"].append(
+        stamp(("Confirmed" if confirm else "Saved for review") + " · " + str(len(result)) + " lines")
+    )
+
+
 def bills(p):
     s = p.s
     partner = p.role in PARTNER
     p.card(
         "Incoming bills",
-        "Preview intake only. Use the original document or a saved forwarded message. Nothing is sent.",
+        "Preview portal@thebetterwaytobuild.com intake with a saved .eml or text PDF. Check each line against the original. Enter scanned bills manually.",
     )
     fields = [("vendor", "Supplier or trade")] if not partner else []
     fields += [
@@ -387,27 +448,28 @@ def bills(p):
         vendor = g.user["name"] if partner else val("vendor")
         f = attach()
         text = val("notes", "")
-        if f and f["name"].lower().endswith(".eml"):
-            from email import message_from_bytes, policy
-
-            msg = message_from_bytes(base64.b64decode(f["body"]), policy=policy.default)
-            body = msg.get_body(preferencelist=("plain",))
-            if body:
-                text += "\n" + body.get_content()[:8000]
-        if f and f["name"].lower().endswith(".pdf"):
-            import pypdfium2 as pdf
-
-            try:
-                with pdf.PdfDocument(base64.b64decode(f["body"])) as doc:
-                    text += "\n" + "\n".join(
-                        doc[i].get_textpage().get_text_range()[:2000] for i in range(min(len(doc), 4))
-                    )
-            except Exception:
-                pass
+        try:
+            content = bill_lines.read_file(f)
+        except ValueError:
+            abort(400, "Upload one invoice at a time.")
+        text = (content + "\n" + text).strip()
+        drafts = bill_lines.parse(content) or bill_lines.parse(text)
         m = s["maps"].get(norm(vendor), {})
         if not m.get("active"):
             m = {}
         parsed = extract(text, m)
+        if not m:
+            for line in text.splitlines():
+                ref_match = re.fullmatch(r"(?i)\s*invoice(?:\s*(?:no\.?|number|#))?[:#\s]+([\w./-]+)\s*", line)
+                if ref_match and ref_match[1].lower() not in ("date", "total", "no", "number"):
+                    parsed["ref"] = ref_match[1]
+                total_match = re.fullmatch(
+                    r"(?i)\s*(?:(?:grand|invoice)\s+total|total(?:\s+due)?|amount due)[:=\s]+(?:CAD\s*)?\$?([\d,]+(?:\.\d{2})?)\s*(?:CAD)?\s*",
+                    line,
+                )
+                if total_match:
+                    parsed["amount"] = total_match[1].replace(",", "")
+
         ref = val("ref", parsed.get("ref", ""))
         amount = integer_money(val("amount", parsed.get("amount", "0")))
         need(ref and amount > 0, "Enter a reference and positive total or attach a readable invoice.")
@@ -442,6 +504,7 @@ def bills(p):
             history=[],
             created=now(),
             mapped=bool(m),
+            drafts=drafts,
         )
     if partner:
         for b in s["bills"].values():
@@ -494,7 +557,7 @@ def bills(p):
     for k, b in list(s["bills"].items()):
         if b["pid"] != p.pid:
             continue
-        if any(a["pid"] not in p.projects for a in b["alloc"]):
+        if any(a.get("pid", p.pid) not in p.projects for a in b["alloc"] + b.get("drafts", [])):
             continue
         status = b["status"]
         title = b["vendor"] + " / " + b["ref"]
@@ -514,7 +577,12 @@ def bills(p):
                     mimetype="application/octet-stream",
                 )
         if p.role == "admin":
+            for line in b.get("drafts", []):
+                p.line("Draft", line["line"], money(line["amount"]))
             continue
+        if p.role not in ALLOC or status == "Pending verification":
+            for line in b.get("drafts", []):
+                p.line("Draft", line["line"], money(line["amount"]))
         if b.get("reply") and not b.get("posted"):
             p.line("Finance review requested · " + b["reply"][:10])
         if b["approved"]:
@@ -577,6 +645,8 @@ def bills(p):
             p.line("Allocation Conflict · check job references and address before confirming each line")
         for j, a in enumerate(b["alloc"]):
             p.line(j + 1, p.projects[a["pid"]], a["code"], a["line"], money(a["amount"]))
+            if a.get("material"):
+                p.line("Material Item", a["material"])
         for h in b["history"]:
             p.line(h["at"][:10], h["by"], h["action"])
         remaining = b["amount"] - sum(a["amount"] for a in b["alloc"])
@@ -586,17 +656,24 @@ def bills(p):
             and not b["approved"]
             and status not in ("Pending verification", "Approved")
         ):
-            if p.form(
-                "allocate" + k,
-                "Confirm allocation · " + money(remaining) + " remaining",
-                [
-                    ("pid", "Project", p.projects),
-                    ("code", "Cost code / budget section"),
-                    ("line", "Line or scope"),
-                    ("amount", "Allocated amount", "number", remaining / 100),
-                    ("po", "PO record ID if applicable", "optional"),
-                ],
-                ALLOC,
+            if p.role in ALLOC:
+                review_lines(p, k, b)
+            # Retain the original manual quick-allocation path for unitemized bills.
+            if (
+                not b.get("drafts")
+                and not b.get("reviewed")
+                and p.form(
+                    "allocate" + k,
+                    "Confirm allocation · " + money(remaining) + " remaining",
+                    [
+                        ("pid", "Project", p.projects),
+                        ("code", "Cost code / budget section"),
+                        ("line", "Line or scope"),
+                        ("amount", "Allocated amount", "number", remaining / 100),
+                        ("po", "PO record ID if applicable", "optional"),
+                    ],
+                    ALLOC,
+                )
             ):
                 target = choose("pid", p.projects)
                 amount = amt()
@@ -631,7 +708,14 @@ def bills(p):
                     )
                 )
                 b.update(
-                    ref=ref, amount=amt(), due=dt("due"), status="Unassigned", alloc=[], approved=0, disputed=0
+                    ref=ref,
+                    amount=amt(),
+                    due=dt("due"),
+                    status="Unassigned",
+                    drafts=b.get("drafts") or b["alloc"],
+                    alloc=[],
+                    approved=0,
+                    disputed=0,
                 )
                 b["history"].append(stamp("Correction · " + val("reason")))
         if not remaining and not b.get("posted") and not b["paid"] and status != "Pending verification":
@@ -735,6 +819,10 @@ def bills(p):
                         due=b["due"],
                         po_id=a["po"],
                         ap=k,
+                        catalog_id=a.get("catalog_id", ""),
+                        material=a.get("material", ""),
+                        quantity=a.get("quantity", ""),
+                        unit_price=a.get("rate", ""),
                         qb=val("qb"),
                     ),
                 )

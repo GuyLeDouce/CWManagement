@@ -44,6 +44,67 @@ class SupplyChecks(unittest.TestCase):
         self.go("Bills", "allocate" + key, "pm", amount="15000", pid=self.pid, code="Framing", line="Lumber")
         return key
 
+    def test_email_invoice_lines(self):
+        from reportlab.pdfgen.canvas import Canvas
+        from email.message import EmailMessage
+
+        pdf = io.BytesIO()
+        sheet = Canvas(pdf)
+        for j, line in enumerate(
+            [
+                "Invoice: HT-012",
+                "Rebar tie wire 2 10.00 20.00",
+                "Delivery 5.00",
+                "Subtotal 25.00",
+                "HST 3.25",
+                "Total: $28.25",
+            ]
+        ):
+            sheet.drawString(40, 700 - j * 25, line)
+        sheet.save()
+        msg = EmailMessage()
+        msg.set_content("Forwarded invoice")
+        msg.add_attachment(pdf.getvalue(), maintype="application", subtype="pdf", filename="HT.pdf")
+        self.go(
+            "Bills",
+            "new",
+            "admin",
+            vendor=self.tag,
+            channel="Forwarded email",
+            file=(io.BytesIO(msg.as_bytes()), "bill.eml"),
+        )
+        k, b = next((k, b) for k, b in self.state()["bills"].items() if b["pid"] == self.pid)
+        self.assertEqual(b["ref"], "HT-012")
+        self.assertEqual([r["amount"] for r in b["drafts"]], [2000, 500, 325])
+        self.assertFalse(b["alloc"])
+        action = "lines" + k
+        fields = dict(
+            row_line=["Wire", "Delivery", "HST"],
+            row_amount=["20", "5", "3.25"],
+            row_pid=[self.pid] * 3,
+            row_rate=["10", "", ""],
+            row_quantity=["2", "", ""],
+            row_code=["0400 Foundation", "Delivery", "HST"],
+            row_material=["Rebar tie wire · ROLL", "", ""],
+            row_po=[""] * 3,
+            intent="confirm",
+        )
+        self.go("Bills", action, "admin", 403, **fields)
+        self.go("Bills", action, "pm", 400, **(fields | dict(row_amount=["19", "5", "3.25"])))
+        self.go("Bills", action, "pm", 400, **(fields | dict(row_code=["", "Delivery", "HST"])))
+        self.go("Bills", action, "pm", **(fields | dict(intent="save")))
+        self.assertFalse(self.state()["bills"][k]["alloc"])
+        self.go("Bills", "approve" + k, "finance", 403, choice="Full override", reason="testing")
+        self.go("Bills", action, "pm", **fields)
+        self.assertEqual(self.state()["bills"][k]["alloc"][0]["catalog_id"], "mi:wire")
+        self.go("Bills", "approve" + k, choice="Approve verified portion")
+        self.go("Bills", action, "pm", 403, **fields)
+        self.go("Bills", "post" + k, qb=self.tag)
+        with database() as db:
+            posted = entries(db, self.pid, "bill")
+            self.assertEqual(sum(r["data"]["amount"] for r in posted), 2825)
+            self.assertIn("mi:wire", [r["data"]["catalog_id"] for r in posted])
+
     def test_tabs(self):
         for role in (
             "owner",

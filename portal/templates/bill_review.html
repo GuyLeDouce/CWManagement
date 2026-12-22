@@ -1,0 +1,27 @@
+{% set review = card.review %}
+<details class="ap-review" {% if review.rows|length>1 and not review.saved %}open{% endif %}>
+<summary>Review line items · {{ review.rows|length }}</summary>
+<p>Check quantities and extended amounts including tax, delivery and credits. Choose an item to suggest a code, or assign a cost code directly. Save unfinished work as a draft.</p>
+<form method="post" class="ap-lines" data-total="{{ review.total }}">
+{{ shield() }}<input type="hidden" name="version" value="{{ ver }}"><input type="hidden" name="action" value="lines{{ review.key }}">
+<div data-rows>
+{% for r in review.rows %}
+<fieldset>
+<legend>Line {{ loop.index }}</legend>
+<label class="wide">Supplier description<input required name="row_line" value="{{ r.line }}"></label>
+<label>Quantity<input name="row_quantity" value="{{ r.quantity }}" placeholder="Optional"></label>
+<label>Unit price<input name="row_rate" value="{{ r.rate }}" placeholder="Optional"></label>
+<label>Line total ($)<input required type="number" step=".01" name="row_amount" value="{{ '%.2f'|format(r.amount/100) }}"></label>
+<label>Project<select name="row_pid">{% for id,title in panel.projects.items() %}<option value="{{ id }}" {% if id==r.pid|default(panel.pid) %}selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+<label class="wide">Material Item<input type="search" list="ap-items" autocomplete="off" name="row_material" placeholder="Search Material Items" value="{{ r.material }}"></label>
+<label class="wide">Cost code<input type="search" list="ap-codes" autocomplete="off" name="row_code" placeholder="Find or enter a code" value="{{ r.code }}"></label>
+<label>PO record ID<input name="row_po" value="{{ r.po }}" placeholder="Optional"></label>
+<button type="button" data-delete>Remove</button>
+</fieldset>
+{% endfor %}
+</div>
+<div class="ap-tools"><button type="button" data-add>+ Add line</button><output aria-live="polite"></output></div>
+<p>Saving edits returns this bill to review. Confirmation assigns the lines for Finance review. Neither action pays or posts a bill.</p>
+<div class="ap-tools"><button name="intent" value="save">Save draft</button><button class="btn" name="intent" value="confirm">Confirm allocations</button></div>
+</form>
+</details>

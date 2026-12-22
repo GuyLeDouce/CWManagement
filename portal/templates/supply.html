@@ -7,10 +7,15 @@
 <nav>{% for t in tabs %}<a href="?tab={{ t|urlencode }}" class="{{ 'active' if tab==t }}">{{ t }}</a>{% endfor %}</nav>
 {% if tab=='Forecast' %}<form method="get"><input type="hidden" name="tab" value="Forecast"><input type="hidden" name="scope" value="{{ request.args.get('scope','project') }}"><label>From<input type="date" name="start" required></label><label>Through<input type="date" name="end" required></label><button class="btn">Show dates</button></form>{% endif %}
 <input type="search" id="filter-supply" placeholder="Filter by name, status, reference or date" aria-label="Filter records">
+{% if panel.codes %}
+<datalist id="ap-codes">{% for code in panel.codes %}<option value="{{ code }}"></option>{% endfor %}</datalist>
+<datalist id="ap-items">{% for label,item in panel.items.items() %}<option value="{{ label }}" data-code="{{ item.code }}"></option>{% endfor %}</datalist>
+{% endif %}
 {% for card in cards %}
 <article><div class="cw-label">{{ card.badge }}</div><h2>{{ card.title }}</h2><p>{{ card.sub }}</p>
 {% for line in card.lines %}<div class="fact">{{ line }}</div>{% endfor %}
 {% for label,href in card.links %}<a class="action" href="{{ href }}">{{ label }}</a>{% endfor %}
+{% if card.review %}{% include "bill_review.html" %}{% endif %}
 {% for key,title,fields in card.forms %}
 <details><summary>{{ title }}</summary>
 <form method="post" enctype="multipart/form-data">
