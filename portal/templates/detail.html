@@ -54,7 +54,7 @@
 {% if row.kind == 'invoice' %}
 <a href="{{ url_for('invoice_document',pid=project.id,rid=row.id) }}">Invoice PDF</a>
 {% for msg in row.data.published_messages %}<p>{{ msg.at[:10] }} · {{ msg.text }}</p>{% endfor %}
-<div class="table-scroll"><table><thead><tr><th>Item</th><th>Before tax</th><th>Tax</th><th>Total</th></tr></thead><tbody>{% for line in row.data.lines %}<tr><td>{{ line.title }}{% for part in line.parts %}<br><small>{{ part }}</small>{% endfor %}</td><td>{{ money(line.amount) }}</td><td>{{ money(line.tax) }}</td><td>{{ money(line.total) }}</td></tr>{% endfor %}</tbody></table></div>
+<div class="table-scroll"><table><thead><tr><th>Item</th><th>Before tax</th><th>Tax</th><th>Total</th></tr></thead><tbody>{% for line in (invoice_summary(row.data) if role=="client" else row.data.lines) %}<tr><td>{{ line.title }}{% for part in line.parts %}<br><small>{{ part }}</small>{% endfor %}</td><td>{{ money(line.amount) }}</td><td>{{ money(line.tax) }}</td><td>{{ money(line.total) }}</td></tr>{% endfor %}</tbody></table></div>
 <div class="label-pair"><span>{{ 'QuickBooks total' if row.status == 'Reconciled' else 'Draft total' }}</span><strong>{{ money(row.data.get('posted_total',row.data.total)) }}</strong></div>
 {% if row.status == 'Reconciled' %}<div class="label-pair"><span>QuickBooks reference</span><strong>{{ row.data.reference }}</strong></div>
 <div class="label-pair"><span>Payment received</span><strong>{{ money(row.data.payments) }}</strong></div><div class="label-pair"><span>Credits</span><strong>{{ money(row.data.get('qb_credit',0)+row.data.get("tm_credit",0)) }}</strong></div>{% endif %}

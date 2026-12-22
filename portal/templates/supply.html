@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='supply.css') }}">
+<section class="supply">
+<header><div class="cw-label">Build / {{ project.name }} / Preview</div><h1>{{ tab }}</h1>
+<p>Manual review workspace. No live email, accounting transfers, orders or payments.</p></header>
+<nav>{% for t in tabs %}<a href="?tab={{ t|urlencode }}" class="{{ 'active' if tab==t }}">{{ t }}</a>{% endfor %}</nav>
+{% if tab=='Forecast' %}<form method="get"><input type="hidden" name="tab" value="Forecast"><input type="hidden" name="scope" value="{{ request.args.get('scope','project') }}"><label>From<input type="date" name="start" required></label><label>Through<input type="date" name="end" required></label><button class="btn">Show dates</button></form>{% endif %}
+<input type="search" id="filter-supply" placeholder="Filter by name, status, reference or date" aria-label="Filter records">
+{% for card in cards %}
+<article><div class="cw-label">{{ card.badge }}</div><h2>{{ card.title }}</h2><p>{{ card.sub }}</p>
+{% for line in card.lines %}<div class="fact">{{ line }}</div>{% endfor %}
+{% for label,href in card.links %}<a class="action" href="{{ href }}">{{ label }}</a>{% endfor %}
+{% for key,title,fields in card.forms %}
+<details><summary>{{ title }}</summary>
+<form method="post" enctype="multipart/form-data">
+{{ shield() }}<input type="hidden" name="version" value="{{ ver }}"><input type="hidden" name="action" value="{{ key }}">
+{% for field in fields %}
+{% set name=field[0] %}{% set type=field[2]|default('text') %}{% set default=field[3]|default('') %}
+<label>{{ field[1] }}
+{% if type is mapping %}<select name="{{ name }}" required>{% for v,n in type.items() %}<option value="{{ v }}">{{ n }}</option>{% endfor %}</select>
+{% elif type is not string %}<select name="{{ name }}">{% for n in type %}<option>{{ n }}</option>{% endfor %}</select>
+{% elif type=='area' %}<textarea name="{{ name }}" rows="3">{{ default }}</textarea>
+{% else %}<input type="{{ 'text' if type=='optional' else type }}" name="{{ name }}" value="{{ default }}" {{ 'required' if type not in ['optional','file'] }} step="any">{% endif %}</label>
+{% endfor %}
+<button class="btn">{{ title }}</button></form></details>
+{% endfor %}</article>{% endfor %}
+</section>
+<script src="{{ url_for('static',filename='supply.js') }}" defer></script>
+{% endblock %}

@@ -567,6 +567,7 @@ def budget_totals(db, pid):
         if row["kind"] == "po" and row["status"] in {"Issued", "Acknowledged", "Delivered"}:
             orders[row["id"]] = (category, data["amount"])
             totals[category]["committed"] += data["amount"]
+        if row["kind"]=="inventory" and g.space=="build":totals[category]["actual"]+=data.get("stock_cost",0)
         if row["kind"] == "bill" and row["status"] == "Posted":
             totals[category]["actual"] += data["amount"]
             if data.get("po_id"):
@@ -649,6 +650,8 @@ def form_record(pid, kind=None, identifier=None):
                 kind = row["kind"]
                 if role not in MANAGEMENT or kind not in tabs(role):
                     abort(403)
+                if kind=="estimate" and any(l.get("price_lock") or l.get("qty_lock") for l in row["data"].get("lines",[])):
+                    raise ValueError("Unlock protected lines under Purchasing & costs → Takeoff before editing this group.")
                 can_edit = can_edit_record(row)
                 if not can_edit:
                     raise ValueError("This record is locked. Create a new revision or use its available actions.")
@@ -965,6 +968,7 @@ def issue_proposal(db, project, row, preview=False):
                 return (rooms.FLOORS.index(floor) if floor in rooms.FLOORS else 6,natural(name),natural(spec["title"]))
             specs.sort(key=room_key)
             snapshot["room_order"]=True
+        snapshot["procurement"]=supply.raw_lines(groups)
         snapshot.update(categories=ofc.summary(groups,data["tax"],project["closeout"])["categories"],
                         recipient=names,presenter=g.user["name"])
         for field in ("vision","sections","homework","conditions","body"):
@@ -1005,7 +1009,7 @@ def actions_for(row):
             actions["choose"] = "Record client selection"
         if kind == "spec" and status in {"Selected", "Published"}:
             actions["release"] = "Release for ordering or work"
-        if kind == "bill" and status == "Draft" and role in FINANCE:
+        if kind == "bill" and status == "Draft" and role == "finance":
             actions["post"] = "Mark posted"
         if kind == "po" and status == "Acknowledged":
             actions["deliver"] = "Mark delivered"
@@ -1018,7 +1022,7 @@ def actions_for(row):
                 actions["award"] = "Award latest quote and draft PO"
         if kind=="spec" and status=="Selected" and data.get("needs_approval") and choices_price(data) is not None and not data.get("approved_change"):
             actions["variation"]="Prepare Client Request"
-        if kind=="bill" and status=="Posted" and role in FINANCE and not data.get("paid_at"):
+        if kind=="bill" and status=="Posted" and not data.get("ap") and role in FINANCE and not data.get("paid_at"):
             actions["paid"]="Record payment confirmed in QuickBooks"
         if kind == "invoice" and status == "Draft" and role in FINANCE:
             actions["discard"] = "Discard draft"
@@ -1757,6 +1761,8 @@ def worksheet(pid):
                             data["compound"]=sorted(compound)
                 for line,expr,price,note in zip(data["lines"],form.getlist("q"+rid),form.getlist("p"+rid),form.getlist("n"+rid),strict=True):
                     try:
+                        if line.get("qty_lock"):expr=str(line["quantity"])
+                        if line.get("price_lock"):price=str(Decimal(line.get("price") or 0)/100)
                         if data.get("room_id") and not price.strip():
                             price_line(line,expr.strip(),"0",values)
                             line["price"]=None
@@ -3173,7 +3179,9 @@ def coordinate(pid):
             prefs=coordination.preferences(cfg,g.user['id']))
 
 # Staff and client workspaces remain separate from contractual approval endpoints.
-from . import desk, connect, controls
+from . import desk, connect, controls, supply
+supply.install(app,project_access)
+app.jinja_env.globals["invoice_summary"]=supply.invoice_summary
 controls.install(app,project_access,budget_totals)
 connect.install(app,project_access,act_record,store_asset)
 

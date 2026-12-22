@@ -80,7 +80,8 @@ def invoice_pdf(project,r):
     line(('RECONCILIATION   ' if r['kind']=='change' else 'INVOICE   ')+d.get('reference','DRAFT'),True)
     line(project['name']+'   '+project['address']);line(r['title'],True)
     line('Issued '+d.get('published','Pending')[:10]+'    Due '+d.get('due','On publication + terms'))
-    for x in d['lines']:
+    from .supply import invoice_summary
+    for x in invoice_summary(d):
         line(x['title'],True)
         line(f"Subtotal {money(x['amount'])}    Tax {money(x['tax'])}    Total {money(x['total'])}")
         for a in x.get('parts',[]):line(a)
