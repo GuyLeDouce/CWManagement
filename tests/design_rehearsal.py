@@ -36,6 +36,8 @@ class Tour(tests.Program):
             self.assertNotIn("INTERNAL ONLY", html)
             self.assertNotIn("internal only", html)
             self.assertNotIn("Staff preview", html)
+            self.assertNotIn("Preliminary design approved", html)
+            self.assertNotIn("{{", html)
         pages.append(["Client" if user is self.c else "Cedar Winds", title, html])
 
     def ready_for_design(self):
@@ -104,11 +106,23 @@ class Tour(tests.Program):
                 self.capture(self.c, "Review final sign-off")
             if action == "sign_design":
                 self.capture(self.o, "Verify final approval")
+                self.capture(self.c, "Confirm the signed version")
         return result
 
 
 t = Tour()
 t.setUp()
+with tests.database(write=True) as db:
+    db.run(
+        "UPDATE projects SET name=?,address=? WHERE id=?",
+        ("Lakehouse · Example", "Sample waterfront property", t.pid),
+    )
+    db.run("UPDATE users SET name=? WHERE id=?", ("Alex Morgan", t.x.users["client"]))
+t.offer.update(
+    summary="Sample review of access, setbacks and shoreline constraints. Confirm the shoreline boundary before siting the cottage.",
+    scope=t.data["sections"],
+    terms=t.data["conditions"],
+)
 t.test_full_program()
 t.test_signoff_revision_and_withdrawal()
 for method in (

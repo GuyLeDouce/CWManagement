@@ -33,12 +33,12 @@
 {% if proposal %}{% include 'design_extras.html' %}{% endif %}
 {% if ready %}
 <section class="card ds">
-<div class="cw-label">Preliminary design &nbsp; / &nbsp; {{ flow.get('rounds',0) }} rounds presented</div>
+<div class="cw-label">Preliminary design &nbsp; / &nbsp; {% set rounds=flow.get('rounds',0) %}{{ rounds }} revision round{{ 's' if rounds != 1 }} presented</div>
 {% if current %}<h2>{{ dc.display(current) }}</h2><p>Preliminary construction estimate · {{ current.at[:10] }} · For budgeting only</p>
 <p class="prose">{{ current.note }}</p>
 <strong>PRELIMINARY — NOT FOR CONSTRUCTION</strong>
 {% for file in current.drawings %}<p><a href="{{ url_for('detail',pid=project.id,identifier=file.id) }}">{{ file.title }} {{ file.revision }} →</a></p>{% endfor %}
-{% if flow.signed_design %}<p>Signed design · {{ flow.signed_design }}{% if rev %} · Estimating paused{% endif %}</p>
+{% if flow.signed_design %}<p>Preliminary design signed · Version {{ flow.signed_design }}{% if rev %} · Estimating paused{% endif %}</p>
 {% if not rev and flow.release and flow.release.version==flow.signed_design %}<p>Final preliminary package released · {{ flow.release.at[:10] }}</p>
 {% elif staff and not rev %}{{ start() }}<p>Confirm the PDF package and applicable renderings are ready in Files. All Design invoices must be settled.</p>{{ button('release','Confirm package release') }}</form>{% endif %}
 {% endif %}

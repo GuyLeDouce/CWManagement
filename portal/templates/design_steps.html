@@ -29,7 +29,7 @@
 {% else %}<p>Available times will be shown to the primary client.</p>{% endif %}</section>
 {% endif %}
 {% if staff and released and not flow.completed %}
-<section class="card"><form method="post" class="stack">{{ token() }}<label>Internal visit notes<textarea name="notes" required></textarea></label><p>Use Files and Photos for supporting documents.</p><button class="btn" name="action" value="complete">Complete visit &amp; prepare first selection</button></form></section>
+<section class="card"><form method="post" class="stack">{{ token() }}{% if flow.visit and flow.visit>at %}<p class="notice">The booked visit is still in the future. Only complete this step if the visit has already taken place.</p>{% endif %}<label>Internal visit notes<textarea name="notes" required></textarea></label><p>Use Files and Photos for supporting documents.</p><button class="btn" name="action" value="complete">Complete visit &amp; prepare first selection</button></form></section>
 {% endif %}
 {% if flow.completed %}
 <link rel="stylesheet" href="{{ url_for('static',filename='program.css') }}">
@@ -57,11 +57,11 @@
 {% if quote.program %}<label class="checkbox"><input type="checkbox" name="confirm_design" value="yes" required>I understand that the design fee is non-refundable once all required approvals are received, subject to statutory rights and Management exceptions. Full payment within 14 days keeps my scheduling priority. I authorize the additional {{ money(flow.fee+tax_due) }} including HST if I choose to proceed.</label>{% endif %}
 <button class="btn" name="action" value="Proceed">Approve &amp; proceed with design</button> <button class="btn secondary" name="action" formnovalidate value="Discussion">Request further discussion</button> <button class="btn secondary" name="action" formnovalidate value="Decline">Decline further services</button></div></form>{% endif %}
 {% else %}<p>Awaiting design invitation.</p>{% endif %}
-{% if flow.status=='Proceed' and flow.decision_at and flow.fee %}<p>14-day priority window ends {{ dc.after(14,flow.decision_at) }}.</p>{% endif %}
+{% if flow.status=='Proceed' and flow.decision_at and flow.fee and not ready %}<p>14-day priority window ends {{ dc.after(14,flow.decision_at) }}.</p>{% endif %}
 {% if staff and flow.responses %}<details><summary>Selection decisions</summary>{% for r in flow.responses %}<p>{{ r.at }} · {{ r.action }} · {{ (clients|selectattr('id','equalto',r.by)|map(attribute='name')|first) or r.by }} · {{ r.response }}</p>{% endfor %}</details>{% endif %}
 {% if staff and design %}<a href="{{ url_for('detail',pid=project.id,identifier=design.id) }}">Review preliminary design invoice</a>{% endif %}</section>
 {% endif %}
-{% if ready %}<section class="card"><h2>3 · Design meeting</h2><p>{{ flow.get('meeting','Awaiting appointment')|replace('T',' ') }}</p>
+{% if ready %}<section class="card"><h2>3 · Design meeting</h2><p>{{ (flow.meeting|replace('T',' ')) ~ ' ET' if flow.meeting else 'Awaiting appointment' }}</p>
 {% if staff %}<form class="stack" method="post">{{ token() }}{% for k,l in [('building','Building size, levels, architecture and foundation'),('rooms','Required rooms and spaces'),('finishes','Interior and exterior finishes'),('systems','Mechanical and heating'),('preferences','Client priorities and special features'),('budget','Budget expectations'),('notes_brief','Notes and outstanding decisions')] %}<label>{{ l }}<textarea name="{{ k }}">{{ flow.get('brief',{}).get(k,'') }}</textarea></label>{% endfor %}<button class="btn" name="action" value="brief">Save internal brief</button></form>{% endif %}</section>{% endif %}
 {% if staff %}<details class="card"><summary>Design activity</summary>{% for event in flow.get('history',[])|reverse %}<p>{{ event.at }} · {{ event.by }} · {{ event.action }}</p>{% endfor %}</details>{% endif %}
 </div>{% endblock %}

@@ -102,7 +102,7 @@ def vote(db, pid, flow, clients, primary):
     notice(
         db,
         pid,
-        "Preliminary design approved",
+        "Design services authorized",
         "All required approvals are recorded. See Design steps for payment and scheduling.",
     )
     return True
@@ -173,9 +173,9 @@ def alerts(flow, invoice, paid, staff, decision, proposal=None):
                         f"Day {n} reminder · Please review your outstanding design invoice."
                     )
                     break
-    if flow.get("status") == "Proceed":
+    if flow.get("status") == "Proceed" and not flow.get("presentations"):
         notes.append(
-            "Preliminary design approved · " + flow.get("decision_at", "")[:10]
+            "Design services authorized · " + flow.get("decision_at", "")[:10]
         )
     if flow.get("revision"):
         notes.append("Revision · " + flow["revision"]["state"])
