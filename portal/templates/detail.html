@@ -93,6 +93,7 @@
 {% if actions or may_comment or (row.kind == 'invoice' and row.status != 'Voided' and g.user.role in ['owner','operations','pm','finance']) %}
 <div class="stack">
 {% if actions %}<section class="card"><h2>Actions</h2>{% for action, caption in actions.items() %}<form class="stack action-form" method="post" action="{{ url_for('record_action',pid=project.id,identifier=row.id) }}">{{ shield() }}<input type="hidden" name="action" value="{{ action }}">
+{% if action=='extend_design' %}<label>New response deadline<input type="date" required name="extension"></label>{% endif %}
 {% if action=='issue' and row.data.assembled and preview_info %}<input type="hidden" name="review_stamp" value="{{ ofc_stamp(preview_info) }}"><label class="checkbox"><input type="checkbox" required>I reviewed the scope, client notes and pricing for publication.</label>{% endif %}
 {% if action == 'choose' %}<label>Selection option<select name="option">{% for option in row.data.options %}<option value="{{ loop.index0 }}">{{ option.name }}</option>{% endfor %}</select></label>{% endif %}
 {% if action=='post' and row.data.po_id %}<label>Variance explanation if over PO<input name="variance"></label>{% endif %}

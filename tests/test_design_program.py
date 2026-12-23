@@ -63,7 +63,7 @@ class Program(unittest.TestCase):
         r = self.o.post(self.url, data=dict(self.data, preview="pdf", _csrf=token))
         self.assertEqual(r.mimetype, "application/pdf")
         with pdf.PdfDocument(r.data) as doc:
-            self.assertEqual(len(doc), 5)
+            self.assertEqual(len(doc), 7)
         with database() as db:
             self.assertFalse(entries(db, self.pid, "proposal", space="design"))
 
@@ -152,3 +152,207 @@ class Program(unittest.TestCase):
         finally:
             with database(write=True) as db:
                 records.save(db, MASTER, DEFAULTS)
+
+    def ready_for_design(self):
+        self.sign(waive_visit="yes", continuation="0")
+        self.step(self.o, "complete", notes="Office")
+        self.step(self.o, "publish", **dict(self.offer, fee="0"))
+        self.step(self.c, "Proceed", confirm_design="yes")
+
+    def flow(self):
+        from portal import rooms
+
+        with database() as db:
+            return rooms.get(db, self.pid)["design_flow"]
+
+    def drawing(self):
+        from portal.domain import insert
+
+        with database(write=True) as db:
+            ref = insert(
+                db,
+                self.pid,
+                "plan",
+                "Lake view",
+                self.x.users["client"],
+                status="Published",
+                audience="client",
+            )
+            db.run(
+                "INSERT INTO assets VALUES(?,?,?,?)",
+                (ref, "plan.pdf", "application/pdf", b"test"),
+            )
+            return ref
+
+    def test_signoff_revision_and_withdrawal(self):
+        self.ready_for_design()
+        staff, client = self.o, self.c
+        self.step(staff, "target", low="1100123", high="1256789", incl="yes")
+        self.step(
+            staff,
+            "suggest",
+            base="905100",
+            siteLow="15000",
+            siteHigh="35000",
+            increment="5000",
+            basis="INTERNAL ONLY",
+        )
+        self.assertEqual(self.flow()["suggestion"]["high"], 94500000)
+        ref = self.drawing()
+        info = dict(drawings=ref, low="920000", high="945000")
+        self.step(staff, "present", **info)
+        page = client.get(self.steps).text
+        self.assertNotIn("INTERNAL ONLY", page)
+        self.assertNotIn("1,100,123", page)
+        self.assertIn("920,000", page)
+        self.step(client, "feedback", feedback="Change window")
+        self.step(staff, "present", 400, **info)
+        self.step(staff, "clarify", question="One or two?")
+        self.step(client, "resolve", feedback="Two")
+        self.step(staff, "range", scope="Two windows", low="920000", high="950000")
+        self.step(staff, "present", 400, **info)
+        self.step(client, "range_approve")
+        self.step(staff, "present", **dict(info, high="962000"))
+        self.step(staff, "hold")
+        self.step(staff, "sign_request", 403)
+        self.step(staff, "hold")
+        self.step(staff, "reprice", low="928000", high="965000")
+        self.assertEqual(self.flow()["rounds"], 1)
+        self.step(staff, "sign_request")
+        self.step(client, "sign_design", confirm="yes")
+        self.assertTrue(self.flow()["signed_design"])
+        self.step(client, "feedback", feedback="Add balcony")
+        self.x.h.post(staff, self.x.path + "/ofc", {}, 409)
+        self.step(client, "withdraw")
+        self.assertNotIn("revision", self.flow())
+        self.step(client, "feedback", feedback="Change room")
+        self.step(
+            staff,
+            "range",
+            scope="Change room",
+            low="920000",
+            high="950000",
+            waive="yes",
+        )
+        self.step(client, "range_approve")
+        self.step(staff, "modified")
+        self.step(client, "withdraw", 400)
+        self.step(client, "withdraw", confirm="yes")
+        self.assertEqual(self.flow()["signed_design"], 3)
+        self.step(staff, "release")
+
+    def test_additional_service(self):
+        self.sign(waive_visit="yes")
+        self.step(
+            self.o,
+            "extra_new",
+            cost="4000",
+            markup="25",
+            description="New survey",
+            milestone="survey receipt",
+            allowance="yes",
+        )
+        self.assertNotIn("New survey", self.c.get(self.steps).text)
+        self.step(self.o, "extra_publish", index="0")
+        self.assertNotIn("4,000", self.c.get(self.steps).text)
+        self.step(self.c, "extra_accept", index="0")
+        self.assertFalse(self.invoices())
+        self.step(self.o, "extra_cost", index="0", actual="5750")
+        self.step(self.o, "extra_complete", 400, index="0")
+        self.step(self.c, "extra_consent", index="0")
+        self.step(self.o, "extra_complete", index="0")
+        self.assertEqual(self.invoices()[0]["data"]["total"], 649750)
+        self.step(self.o, "extra_complete", 403, index="0")
+
+    def test_multiple_approvals(self):
+        import test_workflow as w
+        from portal.domain import uid
+        from portal import rooms, design_terms
+
+        user = uid()
+        with database(write=True) as db:
+            db.run(
+                "INSERT INTO users(id,email,name,role,password) VALUES(?,?,?,?,?)",
+                (
+                    user,
+                    user + "@example.test",
+                    "Alex",
+                    "client",
+                    w.generate_password_hash("member-test-password"),
+                ),
+            )
+            db.run("INSERT INTO members VALUES(?,?)", (self.pid, user))
+        other = self.x.h.login(user + "@example.test")
+        primary = self.x.users["client"]
+        self.step(self.o, "primary", primary=primary)
+        self.step(
+            self.o,
+            "roles",
+            financial=[primary, user],
+            routine=[primary],
+            signers=primary,
+            unanimous="yes",
+        )
+        self.sign(waive_visit="yes")
+        self.step(self.o, "complete", notes="Internal")
+        self.step(self.o, "publish", **self.offer)
+        self.step(self.c, "Proceed", confirm_design="yes")
+        self.assertFalse(self.invoices())
+        self.step(self.c, "Proceed", 403, confirm_design="yes")
+        with database(write=True) as db:
+            s = rooms.get(db, self.pid)
+            s["design_flow"]["until"] = "2020-01-01"
+            rooms.store(db, self.pid, s)
+        self.step(other, "Proceed", 403, confirm_design="yes")
+        self.step(self.o, "extend", until=design_terms.after(8))
+        self.step(other, "Proceed", confirm_design="yes")
+        self.assertEqual(len(self.invoices()), 1)
+        self.assertEqual(len(self.flow()["votes"]), 2)
+
+    def test_standard_terms_and_extension(self):
+        from portal.design_terms import after
+
+        path = self.x.h.post(self.o, self.url, self.data).location.split("?")[0]
+        rid = path.split("/")[-1]
+        self.x.h.act(self.o, self.pid, rid, "issue")
+        self.assertIn(after(30), self.c.get(path).text)
+        self.x.h.act(self.o, self.pid, rid, "extend_design", extension=after(55))
+        self.assertIn(after(55), self.c.get(path).text)
+        self.x.h.act(self.c, self.pid, rid, "sign", confirm_signature="yes")
+        self.assertIn("no credit toward construction", self.c.get(path).text)
+        self.assertIn("does not reserve a place", self.c.get(path).text)
+        with pdf.PdfDocument(self.c.get(path + "/download").data) as doc:
+            self.assertEqual(len(doc), 7)
+
+    def test_edit_and_bill_fixed_extra(self):
+        self.sign(waive_visit="yes")
+        self.step(
+            self.o,
+            "extra_new",
+            cost="1800",
+            description="Survey fee",
+            milestone="survey receipt",
+        )
+        self.step(
+            self.o,
+            "extra_edit",
+            index="0",
+            cost="1850",
+            description="Final survey fee",
+            milestone="survey receipt",
+            management="150",
+        )
+        self.step(self.o, "extra_publish", index="0")
+        self.step(
+            self.o,
+            "extra_edit",
+            400,
+            index="0",
+            cost="1875",
+            description="Survey fee",
+            milestone="survey receipt",
+        )
+        self.step(self.c, "extra_accept", index="0")
+        self.step(self.o, "extra_complete", index="0")
+        self.assertEqual(self.invoices()[0]["data"]["total"], 226000)
+        self.assertEqual(self.o.get(self.x.path + "/ofc").status_code, 200)

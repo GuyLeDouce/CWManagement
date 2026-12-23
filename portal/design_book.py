@@ -329,22 +329,46 @@ def render(row, photo):
     small("Your Cedar Winds portal")
     lines(p["portal"])
     elems.append(PageBreak())
-    heading("04    /    Before you sign", "Let’s get started")
-    steps(s["conditions"])
+    for i, (title, sections) in enumerate(p.get("guide", []), 4):
+        heading(f"{i:02}    /    Your design agreement", title)
+        for label, copy in sections:
+            small(label)
+            para(copy, 10.6, space=15)
+        elems.append(PageBreak())
+    heading(
+        ("06" if p.get("guide") else "04") + "    /    Before you sign",
+        "Let’s get started",
+    )
+    if p.get("guide"):
+        para(s["conditions"], 10, space=8)
+    else:
+        steps(s["conditions"])
     for key, label in POLICIES.items():
         if p.get(key):
             small(label)
-            para(p[key])
-    para(p["closing"], 14, "Times-Italic", TEAL, 14)
-    ledger(
-        [
-            ["Authorized at signing, including HST", money(s["total"])],
+            para(p[key], 9.8, space=7)
+    para(p["closing"], 12, "Times-Italic", TEAL, 9)
+    if p.get("guide"):
+        para(
+            "At signing   "
+            + money(s["total"])
+            + "     /     Optional design   "
+            + money(extra + s["continuation_tax"])
+            + "     ·     HST included",
+            10,
+            "Helvetica-Bold",
+            TEAL,
+        )
+    else:
+        ledger(
             [
-                "Only if you proceed, including HST",
-                money(extra + s["continuation_tax"]),
-            ],
-        ]
-    )
+                ["Authorized at signing, including HST", money(s["total"])],
+                [
+                    "Only if you proceed, including HST",
+                    money(extra + s["continuation_tax"]),
+                ],
+            ]
+        )
     small("Acceptance")
     para(
         "I authorize Cedar Winds Design-Build to complete the property assessment and site visit for "
@@ -352,7 +376,7 @@ def render(row, photo):
         + " including HST. Preliminary design requires my separate approval through the portal. If I stop after the assessment, I owe no additional design fee."
     )
     if s.get("due"):
-        para("Please respond by " + s["due"])
+        para("Please respond by " + s["due"], 10, space=5)
     signed = row["data"].get("signed", [])
     for sig in signed:
         para(sig["name"] + "    /    Signed " + sig["at"][:10])

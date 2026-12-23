@@ -2,6 +2,7 @@
 <p class="cw-label">Staff preview · No decisions or invoices are saved</p>
 <h2>Ready to bring your vision to life?</h2>
 <p>Your shared assessment findings will appear here after the visit.</p>
+{% if offer.program.guide %}<p>Decision window · {{ offer.program.selection_days }} days from publication. The design fee becomes non-refundable after all required approvals, subject to statutory rights and Management exceptions. Payment within 14 days protects scheduling priority.</p>{% endif %}
 {% with quote=offer,flow={'fee':offer.continuation},tax_due=offer.continuation_tax %}{% include 'selection_costs.html' %}{% endwith %}
 <div class="buttons">
 <button type="button" class="btn" data-outcome="{{ 'Creates a private design invoice draft for ' ~ money(offer.continuation+offer.continuation_tax) ~ '. Finance must review and publish it. Design is released after payment.' if offer.continuation else 'Records approval and releases design without an invoice.' }}">Approve &amp; proceed with design</button>

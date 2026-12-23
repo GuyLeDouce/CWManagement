@@ -11,6 +11,7 @@
 <p>For <strong>{{ recipient or 'Client to be assigned' }}</strong>{% if project.address %} &nbsp;·&nbsp; {{ project.address }}{% endif %}</p>
 {% if not recipient %}<p>You can save a draft now. Add a client in project settings before issuing.</p>{% endif %}
 {% if existing %}<p>Already {{ existing.status|lower }} · {% include 'design_shortcut.html' %}</p>{% endif %}</header>
+{% if row and not row.data.get("program",{}).get("guide") %}<p class="notice">Earlier draft · <a href="?space=design&amp;standard=yes">Load current standard wording</a>. Check any custom terms before saving. Your fees and introduction are retained.</p>{% endif %}
 <form method="post" id="offer-form">
 {{ shield() }}
 <input type="hidden" name="type" value="Design Services Proposal">
@@ -30,7 +31,7 @@
 <details {{ 'open' if selected }}>
 <summary>{{ selected.title if selected else 'Proposal wording' }}<small>{{ 'Review template' if selected else 'Review or customize' }}</small></summary>
 <div class="stack">
-<p>Review drawing ownership, cancellation, validity and third-party costs in the terms below before issuing. No default ownership transfer or cancellation fee is assumed.</p>
+<p>The standard design guide is included. Preview the complete agreement before publishing.</p>
 <label>Title<input name="title" required maxlength="180" value="{{ title }}"></label>
 {% for key,label in extra.items() %}<label>{{ label }}{{ ' (optional)' if key in design_policies }}<textarea name="{{ key }}" {{ 'required' if key not in design_policies }} rows="{{ 2 if key in ['welcome','closing'] else 5 }}">{{ program[key] }}</textarea></label>{% endfor %}
 {% for key,label,mode,choices in fields if key in ('vision','sections','homework','conditions') %}
@@ -41,7 +42,7 @@
 <div class="pair">{% include 'revision_fields.html' %}</div><p data-revision-copy>{{ revision_text(program) }}</p>
 <div class="pair"><label>Required signatures<input type="number" min="1" required name="signatures" value="{{ d.get('signatures',1) }}"></label>
 <label>HST (%)<input type="number" name="tax" min="0" max="100" step=".01" required value="{{ d.get('tax',1300)/100 }}"></label>
-<label>Respond by (optional)<input type="date" name="due" value="{{ d.get('due') or '' }}"></label></div></details>
+<label>First selection validity (days)<input name="selection_days" type="number" min="1" max="3650" value="{{ program.get('selection_days',90) }}"></label><label>Proposal expiry · blank for 30 days after publication<input type="date" name="due" value="{{ d.get('due') or '' }}"></label></div></details>
 <details><summary>Project references<small>Optional</small></summary><div class="stack">
 {% for key,label,mode,choices in fields if key in ('drawing_ids','estimate_ids','spec_ids') %}{{ input_field(key,label,mode,choices,d.get(key),options) }}{% endfor %}
 <div class="buttons"><button type="button" class="btn secondary" data-all="estimate_ids">Select all estimate groups</button><button type="button" class="btn secondary" data-all="spec_ids">Select all scope</button></div></div></details>

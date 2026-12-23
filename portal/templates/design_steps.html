@@ -3,6 +3,7 @@
 {% block body %}
 <div class="page-head"><h1>Design steps</h1><a class="btn secondary" href="{{ url_for('module',pid=project.id,kind='proposal') }}">Proposals</a></div>
 <div class="stack" data-version="{{ version }}">
+{% include 'design_desk.html' %}
 {% if staff and g.user.role in ['owner','operations','pm','finance'] and not flow.invoice %}
 <section class="card"><form method="post" class="pair">{{ token() }}<label>Primary decision-maker<select name="primary" required><option value="">Choose a client</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if primary==c.id }}>{{ c.name }}</option>{% endfor %}</select></label><button class="btn secondary" name="action" value="primary">Save decision-maker</button></form></section>{% endif %}
 <section class="card"><h2>1 · Property assessment &amp; project discovery</h2>
@@ -22,7 +23,7 @@
 {% if staff %}<form class="stack" method="post">{{ token() }}<p>Offer up to five dates in Eastern time.</p>
 {% for i in range(5) %}<label>Option {{ i+1 }}<input type="datetime-local" name="slot" min="{{ at }}" value="{{ flow.get(phase+'_slots',[])[i] }}"></label>{% endfor %}
 <button class="btn" name="action" value="offer">Publish availability</button></form>
-{% elif decision and flow.get(phase+'_slots') %}<form class="stack" method="post">{{ token() }}
+{% elif booking and flow.get(phase+'_slots') %}<form class="stack" method="post">{{ token() }}
 {% for t in flow[phase+'_slots'] if t>at %}<label><input type="radio" name="slot" value="{{ t }}" required> {{ t|replace('T',' ') }} ET</label>{% endfor %}
 <button class="btn" name="action" value="book">Confirm appointment</button></form>
 {% else %}<p>Available times will be shown to the primary client.</p>{% endif %}</section>
@@ -32,7 +33,8 @@
 {% endif %}
 {% if flow.completed %}
 <link rel="stylesheet" href="{{ url_for('static',filename='program.css') }}">
-<section class="card stack" id="first-selection"><div class="cw-label">{{ 'First client selection' if staff else 'Your first selection' }} · Phase 2</div><h2>{{ 'Ready to bring your vision to life?' if flow.status=='Pending' else 'Preliminary design & budget development' }}</h2>
+<section class="card stack" id="first-selection">
+{% if flow.until and flow.status=='Pending' %}<p>{{ 'Expired' if dc.expired(flow) else 'Respond by' }} {{ flow.until }} · {{ flow.get('votes',{})|length }} approvals recorded</p>{% endif %}<div class="cw-label">{{ 'First client selection' if staff else 'Your first selection' }} · Phase 2</div><h2>{{ 'Ready to bring your vision to life?' if flow.status=='Pending' else 'Preliminary design & budget development' }}</h2>
 {% if flow.response %}<p>Client message · {{ flow.response }}</p>{% endif %}
 {% if staff and flow.get('status','Draft') in ['Draft','Discussion'] %}
 <form class="stack" method="post">{{ token() }}
@@ -50,11 +52,13 @@
 <p>{{ revision_text(flow) }}</p>
 {% include 'selection_costs.html' %}
 <p>{% if flow.status=='Decline' %}Closed. No additional design fee was committed.{% elif ready %}Design services released.{% elif flow.status=='Proceed' %}Design authorized. Full payment is required before design begins.{% else %}If you approve, the design fee is payable in full before work begins. You can also request a discussion or stop here without an additional charge.{% endif %}</p>
-{% if flow.status=='Discussion' %}<p>You requested a discussion. No design fee has been authorized.</p>{% elif flow.status=='Pending' and not decision and not staff %}<p>Awaiting the primary client’s decision.</p>{% endif %}
+{% if dc.expired(flow) %}<p>This selection is available for review only.</p>{% elif flow.status=='Discussion' %}<p>You requested a discussion. No design fee has been authorized.</p>{% elif flow.status=='Pending' and not decision and not staff %}<p>Awaiting remaining financial approvals.</p>{% endif %}
 {% if decision and flow.status=='Pending' %}<form class="stack" method="post">{{ token() }}<label>Comments<textarea name="response"></textarea></label><div>
-{% if quote.program %}<label class="checkbox"><input type="checkbox" name="confirm_design" value="yes" required>I authorize the additional {{ money(flow.fee+tax_due) }} including HST if I choose to proceed.</label>{% endif %}
+{% if quote.program %}<label class="checkbox"><input type="checkbox" name="confirm_design" value="yes" required>I understand that the design fee is non-refundable once all required approvals are received, subject to statutory rights and Management exceptions. Full payment within 14 days keeps my scheduling priority. I authorize the additional {{ money(flow.fee+tax_due) }} including HST if I choose to proceed.</label>{% endif %}
 <button class="btn" name="action" value="Proceed">Approve &amp; proceed with design</button> <button class="btn secondary" name="action" formnovalidate value="Discussion">Request further discussion</button> <button class="btn secondary" name="action" formnovalidate value="Decline">Decline further services</button></div></form>{% endif %}
 {% else %}<p>Awaiting design invitation.</p>{% endif %}
+{% if flow.status=='Proceed' and flow.decision_at and flow.fee %}<p>14-day priority window ends {{ dc.after(14,flow.decision_at) }}.</p>{% endif %}
+{% if staff and flow.responses %}<details><summary>Selection decisions</summary>{% for r in flow.responses %}<p>{{ r.at }} · {{ r.action }} · {{ (clients|selectattr('id','equalto',r.by)|map(attribute='name')|first) or r.by }} · {{ r.response }}</p>{% endfor %}</details>{% endif %}
 {% if staff and design %}<a href="{{ url_for('detail',pid=project.id,identifier=design.id) }}">Review preliminary design invoice</a>{% endif %}</section>
 {% endif %}
 {% if ready %}<section class="card"><h2>3 · Design meeting</h2><p>{{ flow.get('meeting','Awaiting appointment')|replace('T',' ') }}</p>

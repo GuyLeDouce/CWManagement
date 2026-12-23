@@ -27,7 +27,9 @@
 <p>After we review the findings together, you can approve design, ask to discuss it or stop here. The additional {{ money(snap.continuation) }} + {{ money(snap.continuation_tax) }} HST is payable only if you approve. Full payment is required before design begins.</p></section>
 <section><small>04 &nbsp; / &nbsp; Your project, always within reach</small>
 <h2>Your Cedar Winds portal</h2>{% for line in p.portal.splitlines() if line.strip() %}<p>{{ line }}</p>{% endfor %}</section>
-<section><small>05 &nbsp; / &nbsp; Before you sign</small><h2>Important considerations</h2>
+{% for title,sections in p.guide %}<section><small>0{{ loop.index+4 }} &nbsp; / &nbsp; Your design agreement</small><h2>{{ title }}</h2>
+{% for label,copy in sections %}<h3>{{ label }}</h3><p>{{ copy }}</p>{% endfor %}</section>{% endfor %}
+<section><small>{{ '07' if p.guide else '05' }} &nbsp; / &nbsp; Before you sign</small><h2>Important considerations</h2>
 <p>{{ snap.conditions }}</p>{% for key,label in design_policies.items() if p.get(key) %}<h3>{{ label }}</h3><p>{{ p[key] }}</p>{% endfor %}<h2>Let’s get started</h2><p>{{ p.closing }}</p>
 <p>Signing authorizes only the in-person site visit, property assessment and review for {{ money(snap.total) }} including HST. If you decide to stop after this phase, you owe no additional design fee.</p>
 {% if snap.due %}<p>Respond by {{ snap.due }}</p>{% endif %}

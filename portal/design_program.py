@@ -41,6 +41,11 @@ DEFAULTS = {
     "conditions": "The property review is preliminary. Municipal approvals and development permissions are not guaranteed. We’ll identify any further studies or applications that may be needed.\nA construction budget or OFC is an estimate. Selections, site conditions and actual costs for unconfirmed allowances can change the amount. This proposal authorizes design services only. Construction requires a separate agreement.\nBefore committing to surveys, engineering, environmental studies, planning applications, permit fees or permit-ready drawings, we’ll confirm the scope, responsibility and any additional cost with you.",
     "closing": "Thank you for inviting us to explore your property with you. We look forward to hearing what you have in mind.",
 }
+from . import design_terms
+from .domain import now
+
+OLD_COPY = DEFAULTS.copy()
+DEFAULTS.update(design_terms.COPY)
 POLICIES = {
     "rights": "Drawing ownership and permitted use",
     "cancellation": "Cancellation and payment terms",
@@ -65,7 +70,8 @@ COPY = {
 
 
 def master(db):
-    return DEFAULTS | dict(source(db, MASTER))
+    saved = dict(source(db, MASTER))
+    return DEFAULTS | {k: v for k, v in saved.items() if v != OLD_COPY.get(k)}
 
 
 def covers(db):
@@ -116,6 +122,11 @@ def parse(db, company=False):
         and 0 <= values.get("tax", 0) <= 10000
     ):
         raise ValueError("Check the rate, revisions, signatures and tax.")
+    if not company:
+        days = int(f.get("selection_days") or 90)
+        if not 1 <= days <= 3650:
+            raise ValueError("Check the selection period.")
+        values.update(selection_days=days, guide=design_terms.pages(days))
     return values
 
 
@@ -174,7 +185,14 @@ def selection(db, pid):
         if authority.get(x["id"]) != "Guest"
     ]
     primary = flow.get("primary") or (clients[0] if len(clients) == 1 else None)
-    if primary == g.user["id"]:
+    from .design_control import expired
+
+    if (
+        not expired(flow)
+        and g.user["id"] in clients
+        and g.user["id"] in flow.get("roles", {}).get("financial", [primary])
+        and g.user["id"] not in flow.get("votes", {})
+    ):
         return money(flow["fee"])
 
 

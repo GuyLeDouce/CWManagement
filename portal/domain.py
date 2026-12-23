@@ -125,7 +125,7 @@ def finance_view(db, project, space=None):
         ofc = sum(r["data"]["snapshot"]["total"] for r in all_rows
                   if r["kind"] == "proposal" and r["status"] == "Signed")
     if space=="design":
-        ofc+=sum(r["data"]["total"] for r in all_rows if r["kind"]=="invoice" and r["data"].get("preliminary") and r["status"]!="Voided")
+        ofc+=sum(r["data"]["total"] for r in all_rows if r["kind"]=="invoice" and (r["data"].get("preliminary") or r["data"].get("design_extra") and (r["status"]=="Reconciled" or has_request_context() and (g.get("user") or {}).get("role") in MANAGEMENT)) and r["status"]!="Voided")
     result = {"ofc": ofc, "selections": 0, "requests": 0, "invoiced": 0, "payments": 0, "due": 0, "pending": 0}
     for row in all_rows:
         data = row["data"]

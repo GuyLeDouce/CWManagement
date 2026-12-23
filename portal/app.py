@@ -125,6 +125,9 @@ def project_access(db, project_id):
     if g.user["role"]=="client" and request.method=="POST":
         if operations.state(db,project_id).get("authority",{}).get(g.user["id"])=="Guest":abort(403)
         if project["phase"] in ("Handover","Warranty","Complete") and request.endpoint in ("record_action","form_record") and (request.view_args or {}).get("kind") not in ("warranty","message","photo"):abort(403)
+    if request.method=='POST' and request.endpoint in ('worksheet','ofc_workspace','apply_pricing','build_guide','build_stages','footing_takeoff','plan_takeoff','room_home','remove_scope','apply_starter'):
+        db.lock(project_id)
+        dc.check_ofc(dc.flow_for(db,project_id))
     return project
 
 def decision_clients(db,pid):
@@ -345,7 +348,7 @@ def project_defaults(db, pid):
     record = db.one("SELECT payload FROM project_defaults WHERE project=?", (pid,))
     return json.loads(record["payload"]) if record else {"categories": [], "pricing": "Markup", "rate": 0}
 
-from . import workspaces, design_program
+from . import workspaces, design_program, design_control as dc, design_terms
 design_program.install(app,project_access)
 
 @app.get("/find")
@@ -435,6 +438,12 @@ def project_home(pid):
         panel=desk.project_data(db,project,rows)
         design_stage=rooms.get(db,pid).get('design_flow',{}).get('status') if role in MANAGEMENT|{'client'} else None
         first_selection=design_program.selection(db,pid)
+        reminders=[]
+        if role in MANAGEMENT|{'client'} and (design_stage or project['phase']=='Design' or g.space=='design'):
+            f=dc.flow_for(db,pid)
+            inv=next((r for r in entries(db,pid,'invoice',space='design') if r['id']==f.get('invoice')),None)
+            da=design_agreement(db,pid)
+            reminders=dc.alerts(f,inv,dc.settled(inv),role in MANAGEMENT,first_selection,da)
         agreement=design_agreement(db,pid) if may_create(role,"proposal") and (project["phase"]=="Design" or g.space=="design") else None
         actions=workspaces.priorities(rows)
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
@@ -442,7 +451,7 @@ def project_home(pid):
         combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", first_selection=first_selection,agreement=agreement,can_design=may_create(role,"proposal"),panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
+    return render_template("home.html", reminders=reminders,first_selection=first_selection,agreement=agreement,can_design=may_create(role,"proposal"),panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
                            stock=[r for r in rows if r["kind"]=="inventory"][:5],partner_records=[r for r in rows if r["kind"] in {"bid","po"}][:8],overview=overview,cover=workspaces.cover(rows),shortcuts=workspaces.shortcuts(pid),
                            today=now()[:10],
                            actions=actions, updates=updates, photos=photos,
@@ -679,6 +688,7 @@ def form_record(pid, kind=None, identifier=None):
                 can_edit = can_edit_record(row)
                 if not can_edit:
                     raise ValueError("This record is locked. Create a new revision or use its available actions.")
+            if request.method=='POST' and kind=='estimate':dc.check_ofc(dc.flow_for(db,pid))
             if not may_create(role, kind):
                 abort(403)
             parent = allowed_entry(db, pid, link_record) if link_record else None
@@ -835,6 +845,9 @@ def form_record(pid, kind=None, identifier=None):
                     for key in ("title","vision","body","signatures","tax","sections","homework","conditions"):
                         if not selected_template or key not in ("sections","homework","conditions"):
                             default[key]=master[key]
+                if row and request.args.get("standard")=="yes":
+                    for key in ("sections","conditions","homework","vision"):row["data"][key]=master[key]
+                    row["data"]["program"]={**(row["data"].get("program") or {}),**{k:master[k] for k in design_program.EXTRA}}
                 settings=master | ((row["data"].get("program") or {}) if row else {})
                 names=", ".join(c["name"] for c in decision_clients(db,pid))
                 return render_template("design_offer.html",project=project,kind=kind,row=row,default=default,
@@ -936,6 +949,10 @@ def design_document(db,row,project):
 def issue_proposal(db, project, row, preview=False):
     data = row["data"]
     is_ofc = data["type"] == "Opinion of Forecasted Costs"
+    flow=dc.flow_for(db,project['id'])
+    if is_ofc and not preview:dc.check_ofc(flow,True)
+    if data['type']=='Final Design Sign-off' and flow.get('managed') and not preview:
+        raise ValueError("Use Design steps to sign the presented drawing version.")
     eligible = len(decision_clients(db,project["id"]))
     if not preview and not 1 <= data["signatures"] <= eligible:
         raise ValueError("Assign enough client accounts for the required signatures before issuing.")
@@ -1008,6 +1025,12 @@ def issue_proposal(db, project, row, preview=False):
         snapshot["recipient"]=", ".join(c["name"] for c in decision_clients(db,project["id"]))
         if data.get("program"):
             snapshot["program"]=design_program.merge(data["program"],project,snapshot["recipient"],preview)
+        if snapshot.get("program",{}).get("guide"):
+            snapshot['due']=snapshot.get('due') or design_terms.after(30)
+            signers=flow.get('roles',{}).get('signers')
+            if signers:
+                if not preview and not set(signers)<=dc.ids(decision_clients(db,project['id'])):raise ValueError('Review signing parties in Design steps.')
+                snapshot.update(signers=signers,signatures=len(signers))
         additional=data.get("continuation",design_rates(db)["continuation"])
         snapshot.update(continuation=additional,continuation_tax=prorate(additional,data["tax"]))
         snapshot["sections"]=(snapshot.get("sections") or "").replace(" · $8,500 before tax, payable", ", payable")
@@ -1061,6 +1084,8 @@ def actions_for(row):
     actions = {}
     if data.get('tm') or data.get('tm_doc'):return actions
     if role in MANAGEMENT:
+        if kind=="proposal" and status=="Issued" and data.get("snapshot",{}).get("program") and role in FINANCE and not data.get("signed"):
+            actions["extend_design"]="Extend response date"
         if status in {"Draft", "Requested"} and kind in {"proposal", "change", "bid", "po"}:
             actions["issue"] = "Issue"
         if status == "Draft" and kind in {"spec", "schedule", "log", "file", "photo", "plan"}:
@@ -1098,6 +1123,9 @@ def actions_for(row):
         if kind == "proposal" and status == "Issued" and not any(
             x["id"] == g.user["id"] for x in data.get("signed", [])
         ):
+            snap=data.get("snapshot",{})
+            if snap.get("signers") and g.user["id"] not in snap["signers"]:return actions
+            if snap.get("program") and snap.get("due") and snap["due"]<now()[:10]:return actions
             actions["sign"] = "Acknowledge OFC" if data["type"] == "Opinion of Forecasted Costs" else "Sign proposal"
         if kind == "change" and status == "Issued" and row["audience"] == "client":
             if g.user["id"] not in data.get("approvals",{}):actions["accept"] = "Accept Client Request"
@@ -1123,6 +1151,8 @@ def sign_proposal(db, project, row):
     snapshot = row["data"]["snapshot"]
     if snapshot.get("due") and snapshot["due"] < now()[:10]:
         raise ValueError("The response deadline passed. Ask Cedar Winds to send you a new proposal.")
+    if snapshot.get("type")==ofc.OFC:dc.check_ofc(dc.flow_for(db,project["id"]),True)
+    if snapshot.get("signers") and g.user["id"] not in snapshot['signers']:abort(403)
     signed.append({"id": g.user["id"], "name": g.user["name"], "at": now()})
     if len(signed) < snapshot["signatures"]:
         return "Issued"
@@ -1165,6 +1195,13 @@ def act_record(db, project, row, action):
             if old["status"]=="Published" and old["id"]!=row["id"] and old["title"].strip().casefold()==row["title"].strip().casefold():
                 old["data"]["replaced_by"]=row["id"]
                 update(db,old,status="Superseded")
+    if action=="extend_design":
+        until=read_text("extension")
+        validated_date(until)
+        if until<=max(now()[:10],data["snapshot"].get("due") or ""):raise ValueError("Choose a later response date.")
+        data.setdefault("extensions",[]).append(dict(previous=data["snapshot"].get("due"),until=until,**dc.stamp()))
+        data["due"]=data["snapshot"]["due"]=until
+        return "Issued"
     if action=="paid":
         data.update(paid_at=now(),paid_by=g.user["name"])
         return "Posted"
@@ -2195,6 +2232,8 @@ def ofc_workspace(pid):
         members=people(db,pid)
         clients=[m for m in members if m["role"]=="client"]
         info=ofc.review(db,project,clients)
+        covered=[x for x in dc.flow_for(db,pid).get('extras',[]) if x['state']=='Completed']
+        if writing and covered and not read_text('checked_design'):abort(400,'Review previously completed Design work before preparing the OFC.')
         tax=(source(db,f"sheet.{pid}.build") or {}).get("tax",1300)
         templates=[t for t in entries(db,kind="template") if t["data"].get("template_type")=="Construction OFC"]
         template=next((t for t in templates if t["id"]==request.args.get("template")),None)
@@ -2222,7 +2261,7 @@ def ofc_workspace(pid):
             except ValueError as error:
                 flash(str(error),"error")
                 return redirect(url_for("ofc_workspace",pid=pid))
-        return render_template("ofc.html",kind="estimate",project=project,version=version,templates=templates,
+        return render_template("ofc.html",covered=covered,kind="estimate",project=project,version=version,templates=templates,
             template=template,rate=tax,summary=ofc.summary(info["groups"],tax,project["closeout"]),
             allowance=ofc.allowance,**info)
 
@@ -3096,7 +3135,8 @@ def design_steps(pid):
         clients=decision_clients(db,pid)
         primary=flow.get('primary',clients[0]['id'] if len(clients)==1 else '')
         active=any(c['id']==primary for c in clients)
-        decision=active and primary==g.user['id'] and not getattr(g,'guest',False)
+        booking=active and primary==g.user['id'] and not getattr(g,'guest',False)
+        decision=dc.can_vote(flow,clients,primary)
         invoices=entries(db,pid,'invoice',space='design')
         agreement=design_agreement(db,pid) if staff else None
         proposal=next((p for p in entries(db,pid,'proposal',space='design') if p['status']=='Signed'
@@ -3111,11 +3151,11 @@ def design_steps(pid):
         quoted=quote.get("continuation",design_rates(db)["continuation"])
         ready=paid(design) or (flow.get("status")=="Proceed" and flow.get("fee")==0)
         phase='meeting' if ready else 'visit' if released and not flow.get('completed') else ''
-        version=records.version([flow,proposal,visit,design,primary])
+        version=records.version([flow,proposal,visit,design,primary,sorted(dc.ids(clients))])
         if writing:
             if read_text('version')!=version:abort(409,'Status changed. Refresh before continuing.')
             action=read_text('action')
-            if action=='primary' and g.user['role'] in FINANCE and not flow.get('invoice'):
+            if action=='primary' and g.user['role'] in FINANCE and not flow.get('invoice') and not flow.get('votes'):
                 if read_text('primary') not in [c['id'] for c in clients]:abort(400)
                 flow['primary']=read_text('primary')
             elif action=='override' and g.user['role'] in {'owner','operations'} and proposal and not released:
@@ -3128,13 +3168,14 @@ def design_steps(pid):
                 except ValueError:abort(400)
                 if not slots or len(slots)>5 or min(slots)<=now()[:16]:abort(400,'Offer future times.')
                 flow[phase+'_slots']=sorted(set(slots))
-            elif action=='book' and decision and phase and not flow.get(phase):
+            elif action=='book' and booking and phase and not flow.get(phase):
                 slot=read_text('slot')
                 if slot not in flow.get(phase+'_slots',[]) or slot<=now()[:16]:abort(409)
                 flow[phase]=slot
             elif action=='complete' and staff and released and not flow.get('completed'):
                 if not read_text('notes'):abort(400)
                 flow.update(notes=read_text('notes'),completed=now())
+                flow.setdefault('research',dc.stamp())
                 if quote.get("program"):
                     flow.update(status="Draft",scope=quote["sections"],terms=quote.get("conditions",""),
                                 included=quote["program"]["included"],hourly=quote["program"]["hourly"])
@@ -3154,7 +3195,9 @@ def design_steps(pid):
                         abort(400,"Share the findings and confirm the property review before publishing.")
                 if action=='publish' and (not active or not read_text('scope')):abort(400,'Choose the primary client and enter a scope.')
                 if action=='publish':
-                    flow.update(primary=primary,selection_proposal=proposal["id"],published_at=now())
+                    if flow.get('until') and flow['until']<dc.today():flow['returned']=True
+                    dc.reset_votes(flow)
+                    flow.update(until=design_terms.after(quote.get("program",{}).get("selection_days",90)),primary=primary,selection_proposal=proposal["id"],published_at=now())
                     flow.setdefault('offers',[]).append(dict(summary=read_text("summary"),scope=read_text("scope"),
                         primary=primary,at=flow["published_at"],fee=fee,tax=tax,proposal=proposal["id"]))
                 flow.update(fee=fee,tax=tax,hourly=hourly,included=included,scope=read_text('scope'),
@@ -3164,22 +3207,31 @@ def design_steps(pid):
                 if not proposal or flow.get("selection_proposal",proposal["id"])!=proposal["id"]:abort(409,"Review the revised agreement first.")
                 if action=="Proceed" and quote.get("program") and read_text("confirm_design")!="yes":abort(400,"Confirm the design fee first.")
                 if action=="Proceed" and any(i["data"].get("preliminary") and i["status"]!="Voided" for i in invoices):abort(409)
-                flow.setdefault('responses',[]).append(dict(action=action,by=primary,at=now(),response=read_text('response')))
+                actor=g.user['id']
+                flow.setdefault('responses',[]).append(dict(action=action,by=actor,at=now(),response=read_text('response')))
+                if action=='Proceed' and not dc.vote(db,pid,flow,clients,primary):
+                    action='Pending'
+                elif action in ('Discussion','Decline'):dc.reset_votes(flow)
                 flow['status']=action
                 flow['response']=read_text('response')
-                flow['decision_at']=now()
-                flow['decision_by']=primary
+                if action!='Pending':
+                    flow['decision_at']=now()
+                    flow['decision_by']=actor
+                if action=='Proceed':
+                    flow['managed']=bool(quote.get('program',{}).get('guide'))
                 if action=='Proceed' and flow['fee']:
                     flow['invoice']=design_invoice(db,pid,'Preliminary design',flow['fee'],prorate(flow['fee'],flow['tax']),
-                        preliminary=True,design_proposal=proposal['id'],authorized_by=primary,authorized_at=now())
+                        preliminary=True,design_proposal=proposal['id'],authorized_by=actor,authorized_at=now())
             elif action=='brief' and staff and ready:
                 flow['brief']={k:read_text(k,3000) for k in ('building','rooms','finishes','systems','preferences','budget','notes_brief')}
-            else:abort(403)
+            else:dc.process(db,pid,flow,clients,primary,staff,ready,quote,invoices,design_invoice)
             flow.setdefault('history',[]).append(dict(action=action,by=g.user['name'],at=now()))
             state['design_flow']=flow
             rooms.store(db,pid,state)
             return redirect(url_for('design_steps',pid=pid))
-        return render_template('design_steps.html',agreement=agreement,project=project,flow=flow,primary=primary,decision=decision,
+        return render_template('design_steps.html',dc=dc,booking=booking,plans=dc.files(db,pid) if staff and ready else [],
+                base_price=dc.draft_price(db,pid) if staff and ready else 0,
+                reminders=dc.alerts(flow,design,ready,staff,decision,agreement),agreement=agreement,project=project,flow=flow,primary=primary,decision=decision,
                 clients=clients,staff=staff,proposal=proposal,visit=visit,design=design,released=released,ready=ready,
                 version=version,phase=phase,quote=quote,quoted=quoted,at=now()[:16],tax_due=prorate(flow.get('fee',quoted),flow.get('tax',1300)))
 

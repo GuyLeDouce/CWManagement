@@ -99,6 +99,9 @@ def paid_actions(db,pid,r,s):
     if reversal:need(field('reason'),'Explain the reversal.')
     d.setdefault('history',[]).append(dict(**stamp('Payment reversal' if reversal else 'QuickBooks allocation'),payments=paid,credit=credit,reason=field('reason')))
     d.update(payments=paid,qb_credit=credit)
+    if d.get("preliminary"):
+        if paid+credit>=d["posted_total"]:d.setdefault("design_received",now())
+        else:d.pop("design_received",None)
     if delta or reversal:
         d['receipt']=f"{d['reference']} · Payment change {money(delta)} · Paid to date {money(paid)}"
         s['notices'].insert(0,stamp(('Operations + PM · Review existing commitments after reversal ' if reversal else 'PM · Payment recorded ')+d['reference']))

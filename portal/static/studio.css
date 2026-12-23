@@ -1,0 +1,13 @@
+.ds{overflow-wrap:anywhere;min-width:0}
+.ds summary{font-weight:650;cursor:pointer;color:#155d58;padding:.75rem 0}
+.ds details{border-top:1px solid #dce7e3;margin-top:1rem}
+.ds form{margin:1rem 0;max-width:52rem}
+.ds form .btn{justify-self:start;max-width:100%;white-space:normal}
+.ds-row{display:flex;align-items:center;flex-wrap:wrap;gap:1rem}
+.ds-row b{margin-right:auto}
+.ds .pair>*{min-width:0}
+.ds .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ds input:not([type=checkbox]),.ds textarea{width:100%;min-width:0}
+.ds p{line-height:1.55}
+.ds h3{margin-top:1rem}
+@media(max-width:540px){.ds .pair{grid-template-columns:1fr}.ds-row b{width:100%}}

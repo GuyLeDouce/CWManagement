@@ -1,0 +1,31 @@
+{% if staff or flow.extras %}<details class="card ds"><summary>Additional services &amp; approvals</summary>
+{% for x in flow.extras %}{% set idx=loop.index0 %}
+{% if x.state!='Discarded' and (staff or x.state!='Draft') %}
+<article><small>{{ x.state }} · {{ 'Allowance' if x.allowance else 'Fixed price' }}</small><h3>{{ x.scope }}</h3>
+<p>{{ money(x.price) }} + HST · Invoice on completion of {{ x.milestone }}</p>
+{% if x.allowance %}<p>The final amount reflects actual costs for this scope and may change.</p>{% endif %}
+{% if staff %}<p>Internal · Cost {{ money(x.cost) }} · Markup {{ x.markup/100 }}% · Management {{ money(x.management) }} · Labour {{ money(x.labour) }}</p>{% endif %}
+{% if x.state=='Draft' and staff %}
+<details><summary>Edit scope or pricing</summary>{{ start() }}<input type="hidden" name="index" value="{{ idx }}"><label>Scope<textarea name="description" required>{{ x.scope }}</textarea></label><label>Completion milestone<input name="milestone" required value="{{ x.milestone }}"></label>
+<div class="pair">{% for k,l in [('cost','Cost ($)'),('markup','Markup (%)'),('management','Management fee ($)'),('labour','Labour ($)')] %}{{ number(k,l,x[k]/100) }}{% endfor %}</div>
+{{ number('price','Client price ($) · clear to recalculate',x.price/100) }}{{ check('allowance','Allowance',false,x.allowance) }}{{ button('extra_edit','Update draft',true) }}</form></details>
+{{ start() }}<input type="hidden" name="index" value="{{ idx }}">{{ button('extra_publish','Request client approval') }}{{ button('extra_remove','Discard draft',true) }}</form>
+{% elif x.state=='Requested' and finance %}
+{{ start() }}<input type="hidden" name="index" value="{{ idx }}">{{ button('extra_accept','Approve additional service') }}{{ button('extra_decline','Decline',true) }}</form>
+{% elif x.state=='Approved' %}
+{% if staff and x.allowance %}
+{{ start() }}<input type="hidden" name="index" value="{{ idx }}">{{ number('actual','Projected or final client price before HST',x.actual/100 if x.actual is defined else '',true) }}{{ button('extra_cost','Record amount',true) }}</form>
+{% if x.actual is defined and x.actual>x.price %}<p class="notice">Above allowance by {{ money(x.actual-x.price) }}. Management can send a note below.</p>
+{% if manager %}{{ start() }}<input type="hidden" name="index" value="{{ idx }}"><label>Client message<textarea name="notice" required>We expect {{ x.scope }} to come to {{ money(x.actual) }} plus HST. Please contact us if you’d like to discuss the change.</textarea></label>{{ button('extra_note','Post to project messages',true) }}</form>{% endif %}{% endif %}{% endif %}
+{% if x.actual is defined and x.actual*10>x.price*11 and x.authorized!=x.actual %}
+<p>Revised price requires agreement · {{ money(x.actual) }} + HST</p>
+{% if finance %}{{ start() }}<input type="hidden" name="index" value="{{ idx }}">{{ button('extra_consent','Agree to revised price') }}</form>{% endif %}
+{% elif manager %}{{ start() }}<input type="hidden" name="index" value="{{ idx }}">{{ button('extra_complete','Confirm completion & draft invoice') }}</form>{% endif %}
+{% elif x.state=='Completed' and staff %}<p>Final client price · {{ money(x.total) }} + HST</p>{% endif %}</article>{% endif %}{% endfor %}
+{% if staff %}<details><summary>Add a service</summary>
+{{ start() }}{{ text('description','Service and scope') }}
+<label>Completion milestone<input name="milestone" required list="milestones"></label><datalist id="milestones">{% for value in ['receipt of completed survey','receipt of environmental report','submission of application','hearing representation','agreed zoning application services'] %}<option value="{{ value }}">{% endfor %}</datalist>
+<div class="pair">{{ number('cost','Third-party cost ($)',0,true) }}{{ number('markup','Markup (%)',0) }}{{ number('management','Management fee ($)',0) }}{{ number('labour','Additional labour ($)',0) }}</div>
+{{ number('price','Client price override ($) · blank to calculate') }}
+{{ check('allowance','Estimated allowance instead of a fixed price') }}
+{{ button('extra_new','Preview service request') }}</form></details>{% endif %}</details>{% endif %}

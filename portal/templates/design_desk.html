@@ -1,0 +1,102 @@
+{% set manager=g.user.role in ['owner','operations','pm','finance'] %}
+{% set routine=g.user.id in dc.eligible(flow,clients,'routine',primary) %}
+{% set finance=g.user.id in dc.eligible(flow,clients,'financial',primary) %}
+{% set history=flow.get('presentations',[]) %}
+{% set current=history|last %}
+{% set rev=flow.revision %}
+{% set signing=flow.signing %}
+{% set roles=flow.get('roles',{}) %}
+{% macro start() %}<form method="post" class="stack">{{ token() }}{% endmacro %}
+{% macro button(a,label,secondary=false) %}<button class="btn {{ 'secondary' if secondary }}" name="action" value="{{ a }}">{{ label }}</button>{% endmacro %}
+{% macro number(k,label,v='',required=false) %}<label>{{ label }}<input name="{{ k }}" type="number" step=".01" min="0" value="{{ v }}" {{ 'required' if required }}></label>{% endmacro %}
+{% macro limits(s) %}<div class="pair">{% for key,label in [('low','Low ($)'),('high','High ($)')] %}{{ number(key,label,s[key]/100 if s and key in s else '',true) }}{% endfor %}</div>{% endmacro %}
+{% macro check(k,label,required=false,checked=false) %}<label class="checkbox"><input type="checkbox" name="{{ k }}" value="yes" {{ 'required' if required }} {{ 'checked' if checked }}>{{ label }}</label>{% endmacro %}
+{% macro text(k,label,required=true) %}<label>{{ label }}<textarea name="{{ k }}" rows="2" {{ 'required' if required }}></textarea></label>{% endmacro %}
+<link rel="stylesheet" href="{{ url_for('static',filename='studio.css') }}">
+{% for r in reminders %}<div class="notice">{{ r }}</div>{% endfor %}
+{% if manager %}<details class="card ds"><summary>Client permissions &amp; timing</summary>
+{% if clients and primary and not flow.votes and not signing %}{{ start() }}
+<p>Choose all required signers. Routine approvers can request changes. Financial approvers can commit fees.</p>
+{% for c in clients %}<div class="ds-row"><b>{{ c.name }}</b>{% for k,v in [('signers','Sign'),('routine','Revisions'),('financial','Fees')] %}<label class="checkbox"><input name="{{ k }}" type="checkbox" value="{{ c.id }}" {{ 'checked' if c.id in roles.get(k,[primary] if k!='routine' else dc.ids(clients)) }}>{{ v }}</label>{% endfor %}</div>{% endfor %}
+{{ check('unanimous','Require all financial approvers for Proceed with Design',false,roles.all) }}
+<p>Signing parties apply to future issues. Existing issued proposals keep their original signature rules.</p>{{ button('roles','Save permissions',true) }}</form>
+{% elif not primary %}<p>Choose the primary client below to set permissions.</p>{% else %}<p>Approvals are in progress. Recall the request before changing permissions.</p>{% endif %}
+{% if flow.completed %}<h3>Design priority · {{ dc.priority(flow,design,ready) }}</h3>
+<p>Priority applies to Design only. Protect the visit date for delays in invoicing.</p>{{ start() }}<label>Management priority date<input name="priority" type="date" required></label>{{ text('reason','Reason for adjustment') }}{{ button('priority','Record exception',true) }}</form>
+{% if flow.priority_reason %}<p>{{ flow.priority_reason }}</p>{% endif %}{% endif %}
+{% if flow.status=='Pending' %}{{ start() }}<label>Extend unchanged selection through<input type="date" name="until" required></label>{{ button('extend','Extend without changing terms',true) }}</form>
+{{ start() }}<p>Reopening for changes clears active approvals and retains their history.</p>{{ button('reopen','Reopen for review',true) }}</form>{% endif %}
+{% if ready %}{{ start() }}{{ button('hold','Resume design' if flow.hold else 'Place design on hold',true) }}</form>{% endif %}
+</details>{% endif %}
+{% if staff and proposal and not flow.completed %}
+{% if flow.research %}<p>Property research started {{ flow.research.at[:10] }}</p>{% else %}{{ start() }}{{ button('research','Record start of property research',true) }}</form>{% endif %}{% endif %}
+{% if proposal %}{% include 'design_extras.html' %}{% endif %}
+{% if ready %}
+<section class="card ds">
+<div class="cw-label">Preliminary design &nbsp; / &nbsp; {{ flow.get('rounds',0) }} rounds presented</div>
+{% if current %}<h2>{{ dc.display(current) }}</h2><p>Preliminary construction estimate · {{ current.at[:10] }} · For budgeting only</p>
+<p class="prose">{{ current.note }}</p>
+<strong>PRELIMINARY — NOT FOR CONSTRUCTION</strong>
+{% for file in current.drawings %}<p><a href="{{ url_for('detail',pid=project.id,identifier=file.id) }}">{{ file.title }} {{ file.revision }} →</a></p>{% endfor %}
+{% if flow.signed_design %}<p>Signed design · {{ flow.signed_design }}{% if rev %} · Estimating paused{% endif %}</p>
+{% if not rev and flow.release and flow.release.version==flow.signed_design %}<p>Final preliminary package released · {{ flow.release.at[:10] }}</p>
+{% elif staff and not rev %}{{ start() }}<p>Confirm the PDF package and applicable renderings are ready in Files. All Design invoices must be settled.</p>{{ button('release','Confirm package release') }}</form>{% endif %}
+{% endif %}
+{% else %}<h2>Preparing your first design</h2><p>We’ll review the plans and preliminary construction range together, then leave you time to consider them at home.</p>{% endif %}
+{% if staff %}
+<details><summary>Internal budget &amp; range builder</summary>
+{% if flow.target %}<p>Construction target · {{ dc.target(flow,flow.tax) }}</p>{% endif %}
+{{ start() }}<b>Construction target only · enter the same amount twice for a single target</b>{{ limits(flow.target) }}{{ check('incl','Target includes HST',false,flow.target and flow.target.incl) }}{{ button('target','Save internal target',true) }}</form>
+{{ start() }}<h3>Estimate a working range before HST</h3>
+<p>Start with priced Build groups or enter a comparable project amount. Add only costs missing from the base.</p>
+{{ number('base','Takeoff or historical base ($)',base_price/100,true) }}
+{% for k,label in [('site','Site conditions'),('scope','Complexity'),('allow','Selections & unconfirmed allowances')] %}<div class="pair">{{ number(k+'Low',label+' · low') }}{{ number(k+'High',label+' · high') }}</div>{% endfor %}
+{{ number('increment','Round outwards to ($)',5000,true) }}{{ text('basis','Internal assumptions and comparables',false) }}{{ button('suggest','Calculate suggested range',true) }}</form>
+{% if flow.suggestion %}<p>Working range · {{ dc.display(flow.suggestion) }} · {{ flow.suggestion.notes }}</p>{% endif %}
+</details>{% endif %}
+{% if not flow.hold %}
+{% if rev %}
+<h3>Requested changes · {{ rev.state }}</h3>
+{% for msg in rev.messages %}<p><b>{{ msg.by }}</b> · {{ msg.text }}</p>{% endfor %}
+{% if rev.state=='Clarify' %}<p>{{ rev.question }}</p>
+{% if g.user.id==primary %}{{ start() }}{{ text('feedback','Confirm the agreed instructions') }}{{ button('resolve','Confirm direction') }}</form>{% endif %}{% endif %}
+{% if rev.state=='Review' and staff %}
+{{ start() }}{{ text('scope','Consolidated revision scope') }}<b>Expected construction range after changes · before HST</b>{{ limits(current) }}
+{{ number('fee_limit','Additional fees before HST · hourly cap or fixed total ($)',0) }}
+{{ check('fixed','Fixed price payable before work begins') }}{{ check('correction','Correction of a Cedar Winds error') }}{% if manager %}{{ check('waive','Management waives additional fees') }}{% endif %}
+{{ button('range','Send for approval') }}</form>
+<details><summary>Conflicting instructions?</summary>{{ start() }}{{ text('question','Ask the primary client for one agreed direction') }}{{ button('clarify','Pause for clarification',true) }}</form></details>{% endif %}
+{% if rev.scope %}<p>{{ rev.scope }}</p><h3>Expected range · {{ dc.display(rev) }}</h3><p>This is a preliminary estimate. We’ll update it with your revised drawings.</p>
+{% if rev.charge %}<p>{{ 'Fixed fee' if rev.fixed else 'Hourly work up to' }} {{ money(rev.charge) }} + HST{% if not rev.fixed %} at {{ money(flow.hourly) }}/hour{% endif %}</p>{% endif %}
+{% if rev.state=='Awaiting approval' %}
+{% if routine and (not rev.charge or rev.fee_ok or finance) %}{{ start() }}{{ button('range_approve','Approve range, applicable fees and revision') }}</form>
+{% elif finance and rev.charge and not rev.fee_ok %}{{ start() }}{{ button('fee_approve','Approve design charges') }}</form>{% endif %}
+{% elif staff and rev.state=='Awaiting payment' %}{{ start() }}{{ button('start','Verify payment & release to Designer') }}</form>
+{% elif staff and rev.state=='Drawing' %}
+{% if not rev.modified %}{{ start() }}{{ button('modified','Record first drawing change') }}</form>{% endif %}
+{% if rev.charge and not rev.fixed %}{{ start() }}{{ number('hours','Unbilled hours this month · billed '+money(rev.get('billed',0)),'',true) }}{{ button('hours','Draft invoice for actual hours') }}</form>{% endif %}
+{% endif %}{% endif %}
+{% if routine or (staff and not rev.modified) %}<details><summary>Withdraw request</summary>{{ start() }}{% if rev.modified %}{{ check('confirm','I confirm withdrawal and return to the previous design. Authorized work completed remains billable.',true) }}{% endif %}{{ button('withdraw','Withdraw request',true) }}</form></details>{% endif %}
+{% endif %}
+{% if current and not signing and (routine or staff) and (not rev or rev.state in ['Review','Clarify']) %}
+<details><summary>{{ 'Request a change after sign-off' if flow.signed_design else 'Share design feedback' }}</summary>{{ start() }}
+{% if flow.signed_design %}<p>This pauses estimating. Changes after sign-off may involve additional fees subject to your approval.</p>{% endif %}
+{{ text('feedback','Consolidated changes for this round') }}{{ button('feedback','Submit changes') }}</form></details>{% endif %}
+{% if staff and not signing and (not current or (rev and rev.state=='Drawing') or (not rev and not flow.signed_design)) %}
+<details><summary>{{ 'Update pricing only' if current and not rev else 'Present drawings & budget range' }}</summary>
+{{ start() }}{% if not current or rev %}<p>Choose the published preliminary plan sheets and renderings. Mark each sheet PRELIMINARY — NOT FOR CONSTRUCTION.</p>
+{% for file in plans %}<label class="checkbox"><input type="checkbox" name="drawings" value="{{ file.id }}">{{ file.title }} {{ file.data.revision }}</label>{% else %}<p>Publish a drawing under Plans first.</p>{% endfor %}{% endif %}
+<b>Current estimate before HST</b>{{ limits(flow.suggestion or current) }}{{ text('note','Client review notes and significant pricing changes',false) }}
+{{ button('reprice' if current and not rev else 'present','Share updated pricing' if current and not rev else 'Present this version') }}</form></details>{% endif %}
+{% if current and not rev and not flow.signed_design %}
+{% if signing %}<h3>Preliminary Design Sign-Off</h3>
+<p>I confirm this preliminary design direction and authorize Cedar Winds to prepare the detailed construction proposal (OFC). The drawings are preliminary. Construction pricing and commencement require a separate agreement.</p>
+{% for v in signing.votes.values() %}<p>{{ v.by }} · {{ v.at[:10] }}</p>{% endfor %}
+{% if g.user.id in signing.required and g.user.id not in signing.votes %}{{ start() }}{{ check('confirm','I agree and electronically sign this version as '+g.user.name,true) }}{{ button('sign_design','Sign preliminary design') }}</form>{% elif staff %}{{ start() }}{{ button('recall','Recall sign-off request',true) }}</form>{% endif %}
+{% elif staff %}{{ start() }}{{ button('sign_request','Request final design sign-off') }}</form>{% endif %}{% endif %}
+{% endif %}
+{% if staff and history %}<details><summary>Design history</summary>
+{% for p in history %}<p>{{ p.at[:10] }} · {{ dc.display(p) }} · {{ p.note }}{% for d in p.drawings %} · {{ d.title }} {{ d.revision }}{% endfor %}</p>{% endfor %}
+{% for s in flow.sign_history %}<p>Version {{ s.presentation }} · {{ 'Recalled' if s.recalled else 'Signed' }}{% for v in s.votes.values() %} · {{ v.by }} {{ v.at }}{% endfor %}</p>{% endfor %}
+{% for r in flow.archive %}<p>{{ r.outcome }} · {{ r.scope }}{% if r.low %} · {{ dc.display(r) }}{% endif %}{% for m in r.messages %} · {{ m.by }} {{ m.text }}{% endfor %}</p>{% endfor %}</details>{% endif %}
+</section>{% endif %}
