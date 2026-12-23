@@ -846,6 +846,9 @@ def form_record(pid, kind=None, identifier=None):
                         if not selected_template or key not in ("sections","homework","conditions"):
                             default[key]=master[key]
                 if row and request.args.get("standard")=="yes":
+                    row["title"]=master["title"]
+                    if re.search(r"\{\{(?!ClientNames\}\}|ProjectName\}\}|ProjectAddress\}\})[^{}]+\}\}",row["body"] or ""):
+                        row["body"]=master["body"]
                     for key in ("sections","conditions","homework","vision"):row["data"][key]=master[key]
                     row["data"]["program"]={**(row["data"].get("program") or {}),**{k:master[k] for k in design_program.EXTRA}}
                 settings=master | ((row["data"].get("program") or {}) if row else {})
@@ -901,10 +904,13 @@ def detail(pid, identifier):
         if row["kind"] == "schedule":
             predecessors = [prior for prior in (entry(db, item, pid) for item in row["data"].get("predecessors", []))
                             if visible(prior, g.user)]
+        actions=actions_for(row)
         preview_error=""
         preview_info=None
         if row["kind"]=="proposal" and row["status"]=="Draft" and row["data"].get("type") in (ofc.OFC,"Design Services Proposal") and g.user["role"] in MANAGEMENT:
             import copy
+            if row["data"]["type"]=="Design Services Proposal" and len(decision_clients(db,pid)) < row["data"].get("signatures",1):
+                actions.pop("issue",None)
             draft=copy.deepcopy(row)
             try:
                 issue_proposal(db,project,draft,preview=True)
@@ -913,7 +919,7 @@ def detail(pid, identifier):
                 preview_error=str(error)
     return render_template("detail.html",preview_info=preview_info,preview_error=preview_error, project=project, row=row, children=children, related=related,
                            author=actor["name"] if actor else "Website", assigned=assigned,
-                           actions=actions_for(row), can_edit=g.user["role"] in MANAGEMENT and can_edit_record(row),
+                           actions=actions, can_edit=g.user["role"] in MANAGEMENT and can_edit_record(row),
                            may_comment=row["kind"] in {"spec", "plan", "schedule", "message", "bid", "po", "warranty"},
                            pictures=allowed_pictures, predecessors=predecessors)
 
@@ -3534,3 +3540,28 @@ def resource_plan():
                 forecast.append((p,totals,projected,revenue,projected+round(exposed*risk/100)))
     return render_template('resource_plan.html',start=start,days=days,calendar=calendar,loads=loads,
                             forecast=forecast,capacity=capacity,hours=hours,risk=risk,before=start-timedelta(days=14),after=start+timedelta(days=14))
+
+# A separate interpreter never inherits production database, mail or integration settings.
+from threading import Lock
+_design_review_lock = Lock()
+
+@app.post("/company/design-program/walkthrough")
+def design_walkthrough():
+    import subprocess, sys
+    from pathlib import Path
+    require_role({"owner"})
+    if not _design_review_lock.acquire(blocking=False):
+        return "A design walkthrough is already running. Try again shortly.", 409
+    try:
+        root = Path(__file__).resolve().parent.parent
+        result = subprocess.run(
+            [sys.executable, "tests/design_rehearsal.py"], cwd=root,
+            env={"PYTHONPATH":".:tests","PYTHONDONTWRITEBYTECODE":"1"},
+            timeout=55, capture_output=True, check=True, text=True,
+        )
+        return render_template("walkthrough.html", pages=json.loads(result.stdout))
+    except (subprocess.SubprocessError, ValueError):
+        app.logger.exception("Design walkthrough did not finish")
+        return "The isolated design checks did not finish. Review the release before issuing.", 503
+    finally:
+        _design_review_lock.release()

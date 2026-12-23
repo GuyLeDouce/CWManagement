@@ -11,7 +11,7 @@
 <p>For <strong>{{ recipient or 'Client to be assigned' }}</strong>{% if project.address %} &nbsp;·&nbsp; {{ project.address }}{% endif %}</p>
 {% if not recipient %}<p>You can save a draft now. Add a client in project settings before issuing.</p>{% endif %}
 {% if existing %}<p>Already {{ existing.status|lower }} · {% include 'design_shortcut.html' %}</p>{% endif %}</header>
-{% if row and not row.data.get("program",{}).get("guide") %}<p class="notice">Earlier draft · <a href="?space=design&amp;standard=yes">Load current standard wording</a>. Check any custom terms before saving. Your fees and introduction are retained.</p>{% endif %}
+{% if row and not row.data.get("program",{}).get("guide") %}<p class="notice">{% if request.args.get('standard')=='yes' %}Current wording loaded for review. Check the introduction and terms before saving. Your saved draft is unchanged until you save.{% else %}Earlier draft · <a href="?space=design&amp;standard=yes">Load current standard wording</a>. Check any custom terms before saving. Fees are retained. An introduction with obsolete fields will be replaced.{% endif %}</p>{% endif %}
 <form method="post" id="offer-form">
 {{ shield() }}
 <input type="hidden" name="type" value="Design Services Proposal">

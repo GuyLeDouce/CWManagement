@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='design_offer.css') }}">
+<section class="offer">
+<a href="{{ url_for('design_master') }}">← Design proposal template</a>
+<h1>Design walkthrough</h1>
+<p>Six scenarios passed with temporary accounts and sample records. These read-only screens show the standard program. No live records, emails or payments were involved.</p>
+<p>Signing created a $1,695 draft including HST. Proceeding after the assessment created a separate $9,605 draft. The checks also covered discussion, waiver and decline, multiple approvals, extra services, revisions and final sign-off.</p>
+{% for role, label, page in pages %}
+<details><summary>{{ loop.index }} · {{ label }}<small>{{ role }}</small></summary>
+<iframe width="100%" height="730" loading="lazy" title="{{ role }} · {{ label }}" sandbox="allow-same-origin" srcdoc="{{ page|e }}"></iframe>
+</details>
+{% endfor %}
+</section>
+{% endblock %}

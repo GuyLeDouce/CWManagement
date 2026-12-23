@@ -4,6 +4,7 @@
 <section class="offer">{% set program=d %}
 <a href="{{ url_for('company',kind='settings') }}">← Company settings &amp; standard fees</a>
 <h1>Design proposal template</h1><p>Applies to new proposals. Changes here leave saved drafts and signed agreements intact.</p>
+{% if g.user.role=='owner' %}<form method="post" action="{{ url_for('design_walkthrough') }}">{{ shield() }}<button class="btn secondary">Run staff and client walkthrough</button><p>Test the standard program with temporary records. No invitations, emails or live billing.</p></form>{% endif %}
 <details><summary>Add a cover photograph</summary><form method="post" enctype="multipart/form-data" class="stack">{{ shield() }}<input type="hidden" name="intent" value="upload">
 <label>Photo name<input name="name" required maxlength="90"></label><label>Approved portfolio image<input name="image" type="file" accept="image/jpeg,image/webp,image/png" required></label><button class="btn">Add to cover library</button></form></details>
 <form method="post" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
