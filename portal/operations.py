@@ -456,6 +456,10 @@ def updates(p):
     client = p.role == "client"
     if client:
         p.card("Your Action Required", "Open each item to review the details.")
+        from .design_program import selection
+        amount=selection(p.db,p.pid)
+        if amount:
+            p.current["links"].append(("Your first selection · Preliminary design · "+amount,url_for("design_steps",pid=p.pid,_anchor="first-selection")))
         for r in entries(p.db, p.pid, space="all"):
             if not visible(r, g.user):
                 continue

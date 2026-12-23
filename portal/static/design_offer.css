@@ -7,7 +7,7 @@
 .offer .checkbox{margin-top:14px;display:flex;align-items:center;gap:8px}
 .offer .fee-editor output{font-weight:500;font-size:14px}
 .offer-actions,.offer summary,.offer footer{display:flex;align-items:center;gap:16px}
-.offer-actions{margin:0 0 24px}
+.offer-actions{flex-wrap:wrap;margin:0 0 24px}
 .offer small,.offer footer{font-size:13px;color:#536b63;line-height:1.45;font-weight:400}
 .offer details{border-top:1px solid #d1dfd9}
 .offer summary{cursor:pointer;min-height:50px;font-weight:600;gap:8px}
@@ -26,3 +26,8 @@
 .offer .offer-actions button{justify-self:stretch}
 .evening .offer,.evening .offer header p,.evening .offer small{color:#d5eae4}
 .evening .offer .fee-editor,.evening .offer .fee-editor output{background:#174247;color:#e2f1eb}
+.dp-thumb{width:100%;height:210px;object-fit:cover;border-radius:10px}
+.dp-total{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px;background:#0d3544;color:white;padding:17px 20px;border-radius:15px 15px 0 0}
+.dp-total strong{font-size:clamp(20px,4vw,28px);letter-spacing:-.04em}
+.dp-total small{display:block;color:#bfdeda}
+.offer .dp-total+.fee-editor{border-radius:0 0 15px 15px;margin-top:0}

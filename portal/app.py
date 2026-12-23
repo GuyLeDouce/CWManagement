@@ -255,6 +255,9 @@ def read_fields(db, kind, project, old=None):
             raise ValueError("Choose a valid milestone.")
         payload[key] = value
     if kind=="proposal" and payload["type"]=="Design Services Proposal":
+        if read_text("program_editor"):
+            payload["program"]=design_program.parse(db)
+            if not payload.get("sections"):raise ValueError("Include the preliminary design scope.")
         rates=design_rates(db)
         payload["fee"]=0 if read_text("waive_visit")=="yes" else stage_amount(request.form.get("fee",rates["fee"]/100))
         payload["continuation"]=stage_amount(request.form.get("continuation",payload.get("continuation",rates["continuation"])/100))
@@ -342,7 +345,8 @@ def project_defaults(db, pid):
     record = db.one("SELECT payload FROM project_defaults WHERE project=?", (pid,))
     return json.loads(record["payload"]) if record else {"categories": [], "pricing": "Markup", "rate": 0}
 
-from . import workspaces
+from . import workspaces, design_program
+design_program.install(app,project_access)
 
 @app.get("/find")
 def find_records():
@@ -430,6 +434,7 @@ def project_home(pid):
                          and r["data"].get("milestone") in (None,"")),key=lambda r:r["data"].get("start") or "9999")
         panel=desk.project_data(db,project,rows)
         design_stage=rooms.get(db,pid).get('design_flow',{}).get('status') if role in MANAGEMENT|{'client'} else None
+        first_selection=design_program.selection(db,pid)
         agreement=design_agreement(db,pid) if may_create(role,"proposal") and (project["phase"]=="Design" or g.space=="design") else None
         actions=workspaces.priorities(rows)
         updates = [row for row in rows if row["kind"] in {"log", "message"}][:4]
@@ -437,7 +442,7 @@ def project_home(pid):
         combined = finance_view(db, pid, "all")[1] if "finance" in tabs(role) else None
         finances = finance_view(db, pid)[1] if "finance" in tabs(role) else None
         settings = settings_values(db)
-    return render_template("home.html", agreement=agreement,can_design=may_create(role,"proposal"),panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
+    return render_template("home.html", first_selection=first_selection,agreement=agreement,can_design=may_create(role,"proposal"),panel=panel,design_stage=design_stage,project=project, finance=combined if overview else finances, combined=combined, schedule=schedule,
                            stock=[r for r in rows if r["kind"]=="inventory"][:5],partner_records=[r for r in rows if r["kind"] in {"bid","po"}][:8],overview=overview,cover=workspaces.cover(rows),shortcuts=workspaces.shortcuts(pid),
                            today=now()[:10],
                            actions=actions, updates=updates, photos=photos,
@@ -525,6 +530,7 @@ def module(pid, kind):
         rows = [row for row in entries(db, pid, kind) if visible(row, g.user)]
         rows = [row for row in rows if not row["parent"] or kind not in {"file", "photo"}
                 or visible(entry(db, row["parent"], pid), g.user)]
+        first_selection=design_program.selection(db,pid) if kind=="spec" else None
         stages={}
         if kind == "schedule" and g.space=='build':
             for r in entries(db,pid,'schedule'):
@@ -561,7 +567,7 @@ def module(pid, kind):
             r["display_room"]=r["data"].get("room") or "General construction"
         if not mode and any(r["data"].get("room_id") for r in rows):
             mode="room"
-    return render_template("module.html",stages=stages,views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
+    return render_template("module.html",first_selection=first_selection,stages=stages,views=rooms.VIEWS,mode=mode,takeoff=rooms.takeoff(rows,mode) if kind=="estimate" and mode in rooms.VIEWS else [], applied=applied, editable=lambda r: g.user["role"] in MANAGEMENT and may_create(g.user["role"],r["kind"]) and can_edit_record(r), project=project, kind=kind, rows=rows, finance=finance, budget=budget, starters=starters,partners=partners,uncovered=uncovered,
                            may_create=may_create(g.user["role"], kind), may_invoice=g.user["role"] in FINANCE)
 
 def budget_totals(db, pid):
@@ -680,13 +686,17 @@ def form_record(pid, kind=None, identifier=None):
                 abort(400)
             if request.method == "POST":
                 token=read_text("design_token")
-                if token and kind=="proposal" and g.space=="design" and not row:
+                if token and kind=="proposal" and g.space=="design" and not row and not read_text("preview"):
                     existing=next((r for r in entries(db,pid,"proposal") if r["data"].get("design_token")==token and r["author"]==g.user["id"]),None)
                     if existing:
                         return redirect(url_for("detail",pid=pid,identifier=existing["id"]))
                 title = read_title()
                 body = read_text("body")
                 payload = read_fields(db, kind, pid, row["data"] if row else None)
+                if kind=="proposal" and payload.get("program") and read_text("preview")=="pdf":
+                    preview=dict(id=identifier,title=title,data=payload,body=body)
+                    issue_proposal(db,project,preview,preview=True)
+                    return send_file(design_document(db,preview,project),mimetype="application/pdf",download_name="design-preview.pdf")
                 if token and kind=="proposal" and g.space=="design" and not row:
                     payload["design_token"]=token
                 if kind=="log" and "suggestion" in request.form:
@@ -820,10 +830,16 @@ def form_record(pid, kind=None, identifier=None):
             default.update(design_rates(db))
             quick=(row["data"].get("type")=="Design Services Proposal" if row else request.args.get("mode")!="signoff")
             if quick:
+                master=design_program.master(db)
+                if not row:
+                    for key in ("title","vision","body","signatures","tax","sections","homework","conditions"):
+                        if not selected_template or key not in ("sections","homework","conditions"):
+                            default[key]=master[key]
+                settings=master | ((row["data"].get("program") or {}) if row else {})
                 names=", ".join(c["name"] for c in decision_clients(db,pid))
                 return render_template("design_offer.html",project=project,kind=kind,row=row,default=default,
                     options=options,fields=fields_for(kind),templates=templates,selected=selected_template,
-                    recipient=names,token=uid(),existing=None if row else design_agreement(db,pid))
+                    recipient=names,program=settings,extra=design_program.EXTRA,covers=design_program.covers(db),token=uid(),existing=None if row else design_agreement(db,pid))
             default.update(type="Final Design Sign-off",sections="")
             templates=[]
     if role == "client" and kind == "todo":
@@ -899,9 +915,9 @@ def download(pid, identifier):
             except ValueError as error:
                 flash(str(error),"error")
                 return redirect(url_for("detail",pid=pid,identifier=identifier))
-            return send_file(proposal_pdf(row,project),mimetype="application/pdf",download_name="draft-preview.pdf")
+            return send_file(design_document(db,row,project),mimetype="application/pdf",download_name="draft-preview.pdf")
         if row["kind"] == "proposal" and row["data"].get("snapshot"):
-            return send_file(proposal_pdf(row, project), mimetype="application/pdf", as_attachment=True,
+            return send_file(design_document(db,row,project), mimetype="application/pdf", as_attachment=True,
                              download_name=secure_filename(row["title"]) + ".pdf")
         asset = db.one("SELECT * FROM assets WHERE id=?", (identifier,))
         if not asset:
@@ -909,6 +925,13 @@ def download(pid, identifier):
     inline = request.args.get("inline") == "1" and asset["mime"].startswith(("image/", "video/","application/pdf"))
     return send_file(io.BytesIO(asset["content"]), mimetype=asset["mime"], as_attachment=not inline,
                      download_name=asset["filename"], conditional=True)
+
+def design_document(db,row,project):
+    program=row["data"]["snapshot"].get("program")
+    if program:
+        from .design_book import render
+        return render(row,design_program.photo(db,program["cover"]))
+    return proposal_pdf(row,project)
 
 def issue_proposal(db, project, row, preview=False):
     data = row["data"]
@@ -983,6 +1006,8 @@ def issue_proposal(db, project, row, preview=False):
     snapshot = {key: data.get(key) for key in ("type", "signatures", "due", "vision", "sections", "homework", "conditions")}
     if data["type"]=="Design Services Proposal":
         snapshot["recipient"]=", ".join(c["name"] for c in decision_clients(db,project["id"]))
+        if data.get("program"):
+            snapshot["program"]=design_program.merge(data["program"],project,snapshot["recipient"],preview)
         additional=data.get("continuation",design_rates(db)["continuation"])
         snapshot.update(continuation=additional,continuation_tax=prorate(additional,data["tax"]))
         snapshot["sections"]=(snapshot.get("sections") or "").replace(" · $8,500 before tax, payable", ", payable")
@@ -990,8 +1015,11 @@ def issue_proposal(db, project, row, preview=False):
         snapshot[field]=(snapshot.get(field) or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
     if data["type"]=="Design Services Proposal":
         snapshot["body"]=(row["body"] or "").replace("{{ProjectName}}",project["name"]).replace("{{ProjectAddress}}",project["address"])
-        if not preview and re.search(r"\{\{[^{}]+\}\}",snapshot["body"]):
+        if not preview and re.search(r"\{\{[^{}]+\}\}",snapshot["body"].replace("{{ClientNames}}","")):
             raise ValueError("Replace unresolved template placeholders before issuing.")
+    if snapshot.get("program"):
+        for k in ("body","vision","sections","homework","conditions"):
+            snapshot[k]=snapshot[k].replace("{{ClientNames}}",snapshot["recipient"])
     if not preview and not is_ofc and any(re.search(r"\{\{[^{}]+\}\}",snapshot[f]) for f in ("vision","sections","homework","conditions")):
         raise ValueError("Replace unresolved template placeholders before issuing.")
     snapshot.update(preview=preview,project_name=project["name"], address=project["address"], issued=now(), body=snapshot.get("body",row["body"]),
@@ -1018,7 +1046,7 @@ def issue_proposal(db, project, row, preview=False):
         if not preview and any(line.get("price") is None and Decimal(line.get("quantity") or 0)
                               for r in groups+raw_specs for line in r["data"].get("lines",[])):
             raise ValueError("Complete missing unit prices before issuing.")
-    if not preview and is_ofc and data.get("due") and data["due"]<now()[:10]:
+    if not preview and (is_ofc or data.get("program")) and data.get("due") and data["due"]<now()[:10]:
         raise ValueError("The response deadline has passed. Edit the proposal before issue.")
     if is_ofc and not preview:allowances.freeze(db,project["id"],data)
     data["snapshot"] = snapshot
@@ -1104,6 +1132,9 @@ def sign_proposal(db, project, row):
             raise ValueError("This revision no longer matches the active signed version.")
         if snapshot["type"]=="Design Services Proposal":
             original=prior["data"]["snapshot"]
+            flow=rooms.get(db,project["id"]).get("design_flow",{})
+            if flow.get("selection_proposal") and flow.get("status") in ("Pending","Proceed","Decline"):
+                raise ValueError("The design selection is already published or decided. Resolve it before revising.")
             if (original["subtotal"],original["tax_rate"])!=(snapshot["subtotal"],snapshot["tax_rate"]):
                 raise ValueError("The signed visit has an existing commitment. Use a separate adjustment.")
             if rooms.get(db,project["id"]).get("design_flow",{}).get("status") in ("Proceed","Pending","Decline") and original.get("continuation")!=snapshot.get("continuation"):
@@ -3065,7 +3096,7 @@ def design_steps(pid):
         clients=decision_clients(db,pid)
         primary=flow.get('primary',clients[0]['id'] if len(clients)==1 else '')
         active=any(c['id']==primary for c in clients)
-        decision=active and primary==g.user['id']
+        decision=active and primary==g.user['id'] and not getattr(g,'guest',False)
         invoices=entries(db,pid,'invoice',space='design')
         agreement=design_agreement(db,pid) if staff else None
         proposal=next((p for p in entries(db,pid,'proposal',space='design') if p['status']=='Signed'
@@ -3104,6 +3135,9 @@ def design_steps(pid):
             elif action=='complete' and staff and released and not flow.get('completed'):
                 if not read_text('notes'):abort(400)
                 flow.update(notes=read_text('notes'),completed=now())
+                if quote.get("program"):
+                    flow.update(status="Draft",scope=quote["sections"],terms=quote.get("conditions",""),
+                                included=quote["program"]["included"],hourly=quote["program"]["hourly"])
             elif action in ('draft','publish') and staff and flow.get('completed') and flow.get('status','Draft') in ('Draft','Discussion'):
                 try:
                     fee=integer_money(read_text('fee'))
@@ -3114,18 +3148,30 @@ def design_steps(pid):
                 except ValueError:abort(400,'Check pricing and revision count.')
                 if "continuation" in quote and (fee!=quoted or tax!=quote["tax_rate"]):
                     abort(400,"Fees must match the signed offer. Revise the proposal before changing the quote.")
+                if quote.get("program"):
+                    if included!=quote["program"]["included"] or hourly!=quote["program"]["hourly"]:abort(400,"Match revision terms to the signed proposal.")
+                    if action=="publish" and (not read_text("summary") or not read_text("reviewed")):
+                        abort(400,"Share the findings and confirm the property review before publishing.")
                 if action=='publish' and (not active or not read_text('scope')):abort(400,'Choose the primary client and enter a scope.')
+                if action=='publish':
+                    flow.update(primary=primary,selection_proposal=proposal["id"],published_at=now())
+                    flow.setdefault('offers',[]).append(dict(summary=read_text("summary"),scope=read_text("scope"),
+                        primary=primary,at=flow["published_at"],fee=fee,tax=tax,proposal=proposal["id"]))
                 flow.update(fee=fee,tax=tax,hourly=hourly,included=included,scope=read_text('scope'),
                     timeline=read_text('timeline'),summary=read_text('summary'),terms=read_text('terms'),
                     status='Pending' if action=='publish' else 'Draft')
             elif action in ('Proceed','Discussion','Decline') and decision and flow.get('status')=='Pending':
+                if not proposal or flow.get("selection_proposal",proposal["id"])!=proposal["id"]:abort(409,"Review the revised agreement first.")
+                if action=="Proceed" and quote.get("program") and read_text("confirm_design")!="yes":abort(400,"Confirm the design fee first.")
+                if action=="Proceed" and any(i["data"].get("preliminary") and i["status"]!="Voided" for i in invoices):abort(409)
+                flow.setdefault('responses',[]).append(dict(action=action,by=primary,at=now(),response=read_text('response')))
                 flow['status']=action
                 flow['response']=read_text('response')
                 flow['decision_at']=now()
                 flow['decision_by']=primary
                 if action=='Proceed' and flow['fee']:
                     flow['invoice']=design_invoice(db,pid,'Preliminary design',flow['fee'],prorate(flow['fee'],flow['tax']),
-                        preliminary=True,authorized_by=primary,authorized_at=now())
+                        preliminary=True,design_proposal=proposal['id'],authorized_by=primary,authorized_at=now())
             elif action=='brief' and staff and ready:
                 flow['brief']={k:read_text(k,3000) for k in ('building','rooms','finishes','systems','preferences','budget','notes_brief')}
             else:abort(403)

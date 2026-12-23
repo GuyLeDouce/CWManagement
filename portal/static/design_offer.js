@@ -10,3 +10,10 @@
    summary.textContent=signatures.value+' signature'+(signatures.value==='1'?'':'s')+' · '+Number(tax.value)+'% HST'
  })
 })()
+
+document.querySelector('#offer-form').addEventListener('input',e=>{
+ if(['hourly','included'].includes(e.target.name)){
+  const f=e.target.form, n=Number(f.elements.included.value),rate=Number(f.elements.hourly.value)
+  f.querySelector('[data-revision-copy]').textContent=n+' included. Additional revisions require prior approval'+(rate?' at $'+rate.toFixed(2)+' per hour before tax.':'.')
+ }
+})

@@ -4,7 +4,7 @@
 {% block body %}
 <link rel="stylesheet" href="{{ url_for('static',filename='design_offer.css') }}">
 {% set d=row.data if row else default %}
-{% set title=row.title if row else 'Design Services Proposal' %}
+{% set title=row.title if row else default.title %}
 <section class="offer">
 <header><div class="cw-label">{{ project.name }} &nbsp; / &nbsp; {{ 'Edit draft' if row else 'New proposal' }}</div>
 <h1>Design services</h1>
@@ -15,22 +15,30 @@
 {{ shield() }}
 <input type="hidden" name="type" value="Design Services Proposal">
 {% if not row %}<input type="hidden" name="design_token" value="{{ token }}">{% endif %}
+<input type="hidden" name="program_editor" value="1">
+<div class="dp-total"><span>Full design program <small>Before HST</small></span><strong id="program-total">{{ money(d.fee+d.continuation) }}</strong></div>
 <section class="fee-editor">
 <div class="pair">{% for key,label in [('fee','1 · In-person site visit'),('continuation','2 · Additional design services')] %}
 <label>{{ label }} ($ before tax)<input type="number" step=".01" min="0" name="{{ key }}" required value="{{ '%.2f'|format(d.get(key,default[key])/100) }}"></label>{% endfor %}</div>
 <label class="checkbox"><input type="checkbox" name="waive_visit" value="yes">Waive the site visit fee</label><output aria-live="polite"></output>
 </section>
-<div class="offer-actions"><button class="btn">{{ 'Save changes' if row else 'Create draft' }} &amp; review →</button><small>Only the visit is authorized at signing. <br>Nothing is sent when you save.</small></div>
+<div class="offer-actions"><button class="btn">{{ 'Save changes' if row else 'Create draft' }} &amp; review →</button><button class="btn secondary" name="preview" value="pdf" formtarget="_blank">Preview PDF</button><small>Signing authorizes the property assessment only. <br>Nothing is sent when you save.</small></div>
+<details><summary>Cover &amp; personal introduction<small>Optional</small></summary><div class="stack">
+{% include 'design_cover_picker.html' %}
+<label>Personal introduction<textarea name="body" rows="5">{{ row.body if row else default.body }}</textarea></label>
+</div></details>
 <details {{ 'open' if selected }}>
 <summary>{{ selected.title if selected else 'Proposal wording' }}<small>{{ 'Review template' if selected else 'Review or customize' }}</small></summary>
 <div class="stack">
+<p>Review drawing ownership, cancellation, validity and third-party costs in the terms below before issuing. No default ownership transfer or cancellation fee is assumed.</p>
 <label>Title<input name="title" required maxlength="180" value="{{ title }}"></label>
-<label>Introduction<textarea name="body" rows="2">{{ row.body if row else '' }}</textarea></label>
+{% for key,label in extra.items() %}<label>{{ label }}{{ ' (optional)' if key in design_policies }}<textarea name="{{ key }}" {{ 'required' if key not in design_policies }} rows="{{ 2 if key in ['welcome','closing'] else 5 }}">{{ program[key] }}</textarea></label>{% endfor %}
 {% for key,label,mode,choices in fields if key in ('vision','sections','homework','conditions') %}
-<label>{{ label }}<textarea rows="{{ 8 if key=='sections' else 2 }}" name="{{ key }}">{{ d.get(key) or '' }}</textarea></label>{% endfor %}
+<label>{{ 'Preliminary design scope' if key=='sections' else label }}<textarea {{ 'required' if key=='sections' }} rows="{{ 8 if key=='sections' else 3 }}" name="{{ key }}">{{ d.get(key) or '' }}</textarea></label>{% endfor %}
 </div>
 </details>
 <details><summary>Approval &amp; timing<small>{{ d.get('signatures',1) }} signature{{ 's' if d.get('signatures',1)!=1 }} · {{ '%g'|format(d.get('tax',1300)/100) }}% HST</small></summary>
+<div class="pair">{% include 'revision_fields.html' %}</div><p data-revision-copy>{{ revision_text(program) }}</p>
 <div class="pair"><label>Required signatures<input type="number" min="1" required name="signatures" value="{{ d.get('signatures',1) }}"></label>
 <label>HST (%)<input type="number" name="tax" min="0" max="100" step=".01" required value="{{ d.get('tax',1300)/100 }}"></label>
 <label>Respond by (optional)<input type="date" name="due" value="{{ d.get('due') or '' }}"></label></div></details>
@@ -42,6 +50,7 @@
 {% if templates %}<details><summary>Other templates</summary>
 <a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design') }}">Cedar Winds standard</a>
 {% for item in templates %}<a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design',template=item.id) }}">{{ item.title }}</a>{% endfor %}</details>{% endif %}
+{% if role in ['owner','operations'] %}<a href="{{ url_for('design_master') }}">Manage standard proposal</a>{% endif %}
 <a href="{{ url_for('form_record',pid=project.id,kind='proposal',space='design',mode='signoff') }}">Prepare final design sign-off instead →</a></footer>{% endif %}
 </section>
 <script defer src="{{ url_for('static',filename='design_offer.js') }}"></script>

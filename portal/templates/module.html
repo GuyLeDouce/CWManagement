@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% include 'design_invite.html' %}
 {% macro options(row) %}
 {% set link=url_for('detail',pid=project.id,identifier=row.id) %}
 <button class="row-more" type="button" aria-label="Options for {{ row.title }}" popovertarget="opts-{{ row.id }}">•••</button>

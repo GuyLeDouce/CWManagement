@@ -1,0 +1,2 @@
+<label>Cover photograph<select name="cover" data-cover-picker>{% for key,label in covers.items() %}<option value="{{ key }}" data-src="{{ url_for('design_cover',key=key,pid=project.id if project else none) }}" {{ 'selected' if key==program.cover }}>{{ label }}</option>{% endfor %}</select></label>
+<img class="dp-thumb" alt="Proposal cover" src="{{ url_for('design_cover',key=program.cover,pid=project.id if project else none) }}">

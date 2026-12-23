@@ -17,7 +17,9 @@ if(fee){
   const site=waived?0:Math.round(Number(fields.fee.value)*100);
   const additional=Math.round(Number(fields.continuation.value)*100);
   const fmt=n=>(n/100).toLocaleString('en-CA',{style:'currency',currency:'CAD'});
-  one('output',fee).textContent='At signing '+fmt(site)+'  ·  Only if both stages are accepted '+fmt(site+additional)+' before tax';
+  const total=one('#program-total',f);
+  if(total)total.textContent=fmt(site+additional);
+  one('output',fee).textContent=total?('On signing '+(site?fmt(site):'waived')+' · Additional design only after approval') : 'At signing '+fmt(site)+'  ·  Only if both stages are accepted '+fmt(site+additional)+' before tax';
  }; f.addEventListener('input',show);show();
 }
 for(const select of all('[data-assign]')){
@@ -91,3 +93,11 @@ f.querySelector('[data-restore]').onclick=()=>{
 };
 f.addEventListener('submit',e=>{if(!navigator.onLine){e.preventDefault();box.closest('details').open=true;msg.textContent='Offline. Enable recovery to save this text, then submit once connected.'}});
 })();
+
+document.querySelectorAll('[data-cover-picker]').forEach(picker=>{
+ picker.addEventListener('change',()=>{picker.form.querySelector('.dp-thumb').src=picker.selectedOptions[0].dataset.src})
+})
+
+document.querySelectorAll('.dp-try [data-outcome]').forEach(button=>{
+ button.addEventListener('click',()=>{button.closest('.dp-try').querySelector('output').textContent=button.dataset.outcome})
+})

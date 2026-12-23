@@ -1,0 +1,1 @@
+<div class="dp-ledger">{% for label,val in [('Full program before tax',quote.subtotal+flow.fee),('Already authorized',quote.subtotal),('Additional design fee',flow.fee),('HST on design',tax_due),('Design including HST',flow.fee+tax_due)] %}<div><span>{{ label }}</span><b>{{ money(val) }}</b></div>{% endfor %}</div>

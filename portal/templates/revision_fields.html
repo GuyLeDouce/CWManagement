@@ -1,0 +1,2 @@
+<label>Included revisions<input name="included" required type="number" value="{{ program.included }}" min="0" max="100"></label>
+<label>Additional revision rate ($/hour)<input name="hourly" required type="number" value="{{ '%.2f'|format(program.hourly/100) }}" step=".01" min="0"></label>

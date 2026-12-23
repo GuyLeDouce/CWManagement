@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static',filename='design_offer.css') }}">
+<section class="offer">{% set program=d %}
+<a href="{{ url_for('company',kind='settings') }}">← Company settings &amp; standard fees</a>
+<h1>Design proposal template</h1><p>Applies to new proposals. Changes here leave saved drafts and signed agreements intact.</p>
+<details><summary>Add a cover photograph</summary><form method="post" enctype="multipart/form-data" class="stack">{{ shield() }}<input type="hidden" name="intent" value="upload">
+<label>Photo name<input name="name" required maxlength="90"></label><label>Approved portfolio image<input name="image" type="file" accept="image/jpeg,image/webp,image/png" required></label><button class="btn">Add to cover library</button></form></details>
+<form method="post" class="stack">{{ shield() }}<input type="hidden" name="version" value="{{ version }}">
+{% include 'design_cover_picker.html' %}
+<div class="pair">{% include 'revision_fields.html' %}</div>
+<div class="pair"><label>Required signatures<input name="signatures" required type="number" min="1" value="{{ d.signatures }}"></label><label>HST (%)<input name="tax" type="number" min="0" max="100" required step=".01" value="{{ d.tax/100 }}"></label></div>
+<p>Confirm cancellation, drawing ownership and use, third-party fees, permits and validity with your team before use. Add approved wording under considerations. A response date can be set per project.</p>
+<p>Use {% raw %}{{ClientNames}}, {{ProjectName}} and {{ProjectAddress}}{% endraw %} in the body text. Put each service on its own line.</p>
+{% for k,label in copy.items() %}<label>{{ label }}<textarea name="{{ k }}" rows="{{ 2 if k in ('title','welcome','closing') else 6 }}" maxlength="{{ 180 if k=='title' else 12000 }}" {{ 'required' if k not in ['body','vision','homework'] and k not in design_policies }}>{{ d[k] }}</textarea></label>{% endfor %}
+<button class="btn">Save company template</button></form></section>
+{% endblock %}

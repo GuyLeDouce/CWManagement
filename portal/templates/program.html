@@ -1,0 +1,37 @@
+{% set p=snap.program %}
+<link rel="stylesheet" href="{{ url_for('static',filename='program.css') }}">
+<article class="journey-book">
+<header><img src="{{ url_for('design_cover',key=p.cover,pid=project.id,rid=row.id) }}" alt="Cedar Winds portfolio"><div><small>{{ 'Draft for review' if snap.preview else 'Cedar Winds Design-Build' }} &nbsp; / &nbsp; {{ snap.issued[:10] }}</small>
+<h1>Your Design-Build Journey</h1><p>The Better Way to Build</p></div></header>
+<div class="book-body">
+<small>{{ row.title }}</small><h2>{{ snap.project_name }}</h2><p>{{ snap.address }}</p>
+<p>{{ 'Prepared for ' ~ snap.recipient if snap.recipient else 'Assign a client before issuing' }}</p>
+<section><small>01 &nbsp; / &nbsp; Welcome</small><h2>{{ p.welcome }}</h2><p>{{ snap.body }}</p><p>{{ snap.vision }}</p></section>
+<section><small>02 &nbsp; / &nbsp; Your Cedar Winds experience</small>
+<h2>Property assessment &amp; project discovery</h2><p><b>{{ money(snap.subtotal) if snap.subtotal else 'Waived' }}</b> · Authorized at signing</p>
+<ul>{% for line in p.discovery.splitlines() if line.strip() %}<li>{{ line }}</li>{% endfor %}</ul>
+<p>{{ snap.homework }}</p><h2>Preliminary design &amp; budget development</h2>
+<p><b>{{ money(snap.continuation) }}</b> · Only if you proceed</p>
+<ul>{% for line in snap.sections.splitlines() if line.strip() %}<li>{{ line }}</li>{% endfor %}</ul>
+<p>{{ revision_text(p) }}</p>
+{% for ref in snap.drawings %}<a href="{{ url_for('proposal_drawing',pid=project.id,identifier=row.id,drawing_id=ref.id) }}">{{ ref.sheet }} {{ ref.title }} {{ ref.revision }}</a>{% endfor %}
+{% for item in snap.specs %}<h3>{{ item.title }}</h3><p>{{ item.body }}</p><p>{{ item.notes }}</p>{% endfor %}
+</section>
+<section><small>03 &nbsp; / &nbsp; Your investment</small>
+<h2>{{ money(snap.subtotal+snap.continuation) }} <span>+ HST for both phases</span></h2>
+<div class="dp-ledger">
+{% for label,val in [('Property assessment',snap.subtotal),('Preliminary design',snap.continuation),('Combined HST',snap.tax+snap.continuation_tax),('Both phases including HST',snap.total+snap.continuation+snap.continuation_tax)] %}<div><span>{{ label }}</span><b>{{ money(val) }}</b></div>{% endfor %}</div>
+<h3>At signing · {{ money(snap.total) }} including HST</h3>
+<p>{{ money(snap.subtotal) }} + {{ money(snap.tax) }} HST. {{ 'We’ll invoice the first phase when you sign.' if snap.subtotal else 'We’ve waived the first phase fee.' }}</p>
+<h3>Your first selection · {{ money(snap.continuation+snap.continuation_tax) }} including HST</h3>
+<p>After we review the findings together, you can approve design, ask to discuss it or stop here. The additional {{ money(snap.continuation) }} + {{ money(snap.continuation_tax) }} HST is payable only if you approve. Full payment is required before design begins.</p></section>
+<section><small>04 &nbsp; / &nbsp; Your project, always within reach</small>
+<h2>Your Cedar Winds portal</h2>{% for line in p.portal.splitlines() if line.strip() %}<p>{{ line }}</p>{% endfor %}</section>
+<section><small>05 &nbsp; / &nbsp; Before you sign</small><h2>Important considerations</h2>
+<p>{{ snap.conditions }}</p>{% for key,label in design_policies.items() if p.get(key) %}<h3>{{ label }}</h3><p>{{ p[key] }}</p>{% endfor %}<h2>Let’s get started</h2><p>{{ p.closing }}</p>
+<p>Signing authorizes only the in-person site visit, property assessment and review for {{ money(snap.total) }} including HST. If you decide to stop after this phase, you owe no additional design fee.</p>
+{% if snap.due %}<p>Respond by {{ snap.due }}</p>{% endif %}
+{% for sig in row.data.get('signed',[]) %}<p>{{ sig.name }} · {{ sig.at[:10] }}</p>{% endfor %}
+<small>{{ row.data.get('signed',[])|length }} of {{ snap.signatures }} signatures</small>
+{% if row.status=='Signed' %}<p><a class="btn" href="{{ url_for('design_steps',pid=project.id) }}">Visit &amp; first selection →</a></p>{% endif %}</section>
+</div></article>
